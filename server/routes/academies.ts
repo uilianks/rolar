@@ -1,14 +1,11 @@
-import { and, desc, eq, gte, ilike, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import { and, desc, eq, ilike, inArray, ne, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
-import { z } from "zod";
-
-import { ACADEMY_ROLES, academyInput, BELTS } from "../../src/shared/domain";
-import type { Db } from "../db/client";
+import { academyInput } from "../../src/shared/domain";
 import * as s from "../db/schema";
 import { type AppEnv, body, fail, isUniqueViolation, viewer } from "../http";
 import type { Context } from "hono";
 import { notify } from "../notify";
-import { canManageBilling, isActiveStaff, membership } from "../policies";
+import { isActiveOwner, isActiveStaff, membership } from "../policies";
 
 export const academiesRoutes = new Hono<AppEnv>();
 
@@ -24,15 +21,8 @@ export function slugify(name: string) {
   );
 }
 
-const memberCount = sql<number>`(select count(*)::int from academy_members m where m.academy_id = ${s.academies.id} and m.status = 'active')`;
-
-export async function staffIds(db: Db, academyId: string) {
-  const rows = await db
-    .select({ id: s.academyMembers.userId })
-    .from(s.academyMembers)
-    .where(and(eq(s.academyMembers.academyId, academyId), eq(s.academyMembers.status, "active"), sql`${s.academyMembers.role} in ('owner','coach')`));
-  return rows.map((r) => r.id);
-}
+// "academies.id" is written out: Drizzle drops the table name in single-table queries, and a bare "id" would be the student's.
+const studentCount = sql<number>`(select count(*)::int from students x where x.academy_id = academies.id and x.active)`;
 
 /** Public fields; contact channels are shown once the academy is approved. */
 const publicColumns = {
@@ -46,12 +36,12 @@ const publicColumns = {
   website: s.academies.website,
   instagram: s.academies.instagram,
   status: s.academies.status,
-  memberCount,
+  studentCount,
 };
 
 /**
- * Approved academies are visible to everyone; one under review (or rejected) only to its members
- * and admins, so an unverified academy cannot gather members or show up anywhere.
+ * An approved academy can be found by anyone signed in (a coach looks for it to ask to join); one under
+ * review, or rejected, only by its staff and admins.
  */
 export async function findAcademy(c: Context<AppEnv>, idOrSlug: string) {
   const db = c.get("db");
@@ -61,33 +51,18 @@ export async function findAcademy(c: Context<AppEnv>, idOrSlug: string) {
   return a;
 }
 
-/** The academy and the viewer's membership, which must be active. */
-export async function requireMember(c: Context<AppEnv>, idOrSlug: string) {
+/** The academy and the viewer's place on its staff. Everything inside an academy is for its active staff only. */
+export async function requireStaff(c: Context<AppEnv>, idOrSlug: string) {
   const a = await findAcademy(c, idOrSlug);
   const m = await membership(c.get("db"), a.id, viewer(c));
-  if (m?.status !== "active" || a.status !== "approved") fail(403, "academyMembersOnly");
+  if (!isActiveStaff(m) || a.status !== "approved") fail(403, "academyCoachesOnly");
   return { a, m: m! };
 }
 
-export async function requireStaff(c: Context<AppEnv>, idOrSlug: string) {
-  const r = await requireMember(c, idOrSlug);
-  if (!isActiveStaff(r.m)) fail(403, "academyCoachesOnly");
+export async function requireOwner(c: Context<AppEnv>, idOrSlug: string) {
+  const r = await requireStaff(c, idOrSlug);
+  if (!isActiveOwner(r.m)) fail(403, "academyOwnerOnly");
   return r;
-}
-
-/** Billing is the owner's business only. */
-export async function requireBillingManager(c: Context<AppEnv>, idOrSlug: string) {
-  const r = await requireMember(c, idOrSlug);
-  if (!canManageBilling(r.m)) fail(403, "academyOwnerOnly");
-  return r;
-}
-
-export async function activeMemberIds(db: Db, academyId: string) {
-  const rows = await db
-    .select({ id: s.academyMembers.userId })
-    .from(s.academyMembers)
-    .where(and(eq(s.academyMembers.academyId, academyId), eq(s.academyMembers.status, "active")));
-  return rows.map((r) => r.id);
 }
 
 export async function adminIds(c: Context<AppEnv>) {
@@ -103,17 +78,17 @@ academiesRoutes.get("/academies", async (c) => {
   const pattern = `%${q.replace(/[%_\\]/g, "\\$&")}%`;
   const rows = await c
     .get("db")
-    .select({ id: s.academies.id, name: s.academies.name, slug: s.academies.slug, city: s.academies.city, country: s.academies.country, memberCount })
+    .select({ id: s.academies.id, name: s.academies.name, slug: s.academies.slug, city: s.academies.city, country: s.academies.country, studentCount })
     .from(s.academies)
     .where(and(eq(s.academies.status, "approved"), q ? or(ilike(s.academies.name, pattern), ilike(s.academies.city, pattern)) : undefined))
-    .orderBy(desc(memberCount))
+    .orderBy(desc(studentCount))
     .limit(20);
   return c.json(rows);
 });
 
 /**
  * Registers an academy for review. The requester is its owner from the start (so they can follow the
- * review), but the academy stays hidden and closed to members until an admin approves it.
+ * review), but the academy stays hidden and cannot be used until an admin approves it.
  */
 academiesRoutes.post("/academies", async (c) => {
   const userId = viewer(c);
@@ -128,8 +103,12 @@ academiesRoutes.post("/academies", async (c) => {
   for (let attempt = 0; attempt < 5; attempt++) {
     const slug = attempt === 0 ? base : `${base}-${Math.random().toString(36).slice(2, 6)}`;
     try {
-      const [a] = await db.insert(s.academies).values({ ...input, slug, createdBy: userId }).returning();
-      await db.insert(s.academyMembers).values({ academyId: a.id, userId, role: "owner", status: "active" });
+      // Together or not at all: an academy without its owner could be neither seen nor fixed by anyone.
+      const a = await db.transaction(async (tx) => {
+        const [created] = await tx.insert(s.academies).values({ ...input, slug, createdBy: userId }).returning();
+        await tx.insert(s.academyMembers).values({ academyId: created.id, userId, role: "owner", status: "active" });
+        return created;
+      });
       await notify(db, "academy_submitted", userId, await adminIds(c), a.id);
       return c.json(a, 201);
     } catch (e) {
@@ -181,28 +160,40 @@ academiesRoutes.get("/academies/:id", async (c) => {
   return c.json({ ...a, membership: m ? { role: m.role, status: m.status } : null, registration });
 });
 
+/** Asks to join the academy's staff as a coach; the owner decides. */
 academiesRoutes.post("/academies/:id/join", async (c) => {
   const userId = viewer(c);
   const db = c.get("db");
   const a = await findAcademy(c, c.req.param("id"));
   if (a.status !== "approved") fail(409, "academyUnderReview");
-  const inserted = await db.insert(s.academyMembers).values({ academyId: a.id, userId }).onConflictDoNothing().returning();
-  if (inserted.length) await notify(db, "membership_request", userId, await staffIds(db, a.id), a.id);
+  const asked = await db
+    .insert(s.academyMembers)
+    .values({ academyId: a.id, userId, role: "coach", status: "pending" })
+    // An account from when students signed in still has its "student" row: the request takes it over.
+    .onConflictDoUpdate({
+      target: [s.academyMembers.academyId, s.academyMembers.userId],
+      set: { role: "coach", status: "pending", planId: null },
+      setWhere: eq(s.academyMembers.role, "student"),
+    })
+    .returning();
+  if (asked.length) {
+    const owners = await db
+      .select({ id: s.academyMembers.userId })
+      .from(s.academyMembers)
+      .where(and(eq(s.academyMembers.academyId, a.id), eq(s.academyMembers.role, "owner")));
+    await notify(db, "membership_request", userId, owners.map((o) => o.id), a.id);
+  }
   return c.body(null, 204);
 });
 
-/** Members see the active list; staff also see pending requests. */
-academiesRoutes.get("/academies/:id/members", async (c) => {
-  const userId = viewer(c);
-  const db = c.get("db");
-  const a = await findAcademy(c, c.req.param("id"));
-  const m = await membership(db, a.id, userId);
-  if (m?.status !== "active") fail(403, "membersSeeList");
-  const rows = await db
+/** The people who run the academy. The owner also sees who asked to join. */
+academiesRoutes.get("/academies/:id/staff", async (c) => {
+  const { a, m } = await requireStaff(c, c.req.param("id"));
+  const rows = await c
+    .get("db")
     .select({
       id: s.profiles.userId,
       name: s.profiles.name,
-      username: s.profiles.username,
       avatarUrl: s.profiles.avatarUrl,
       belt: s.profiles.belt,
       stripes: s.profiles.stripes,
@@ -211,49 +202,35 @@ academiesRoutes.get("/academies/:id/members", async (c) => {
     })
     .from(s.academyMembers)
     .innerJoin(s.profiles, eq(s.profiles.userId, s.academyMembers.userId))
-    .where(and(eq(s.academyMembers.academyId, a.id), isActiveStaff(m) ? undefined : eq(s.academyMembers.status, "active")))
-    .orderBy(sql`case ${s.academyMembers.role} when 'owner' then 0 when 'coach' then 1 else 2 end`, sql`array_position(array[${sql.raw(BELTS.map((b) => `'${b}'`).join(","))}]::belt[], ${s.profiles.belt}) desc`, s.profiles.name);
-  if (!isActiveStaff(m)) return c.json(rows);
-  // Staff also see how often each member was confirmed present in the last 30 days.
-  const since = new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10);
-  const counts = await db
-    .select({ userId: s.attendance.userId, n: sql<number>`count(*)::int` })
-    .from(s.attendance)
-    .innerJoin(s.academyClasses, eq(s.academyClasses.id, s.attendance.classId))
-    .where(and(eq(s.academyClasses.academyId, a.id), gte(s.attendance.date, since)))
-    .groupBy(s.attendance.userId);
-  const byUser = new Map(counts.map((r) => [r.userId, r.n]));
-  return c.json(rows.map((r) => ({ ...r, attendance30d: byUser.get(r.id) ?? 0 })));
+    .where(
+      and(
+        eq(s.academyMembers.academyId, a.id),
+        inArray(s.academyMembers.role, ["owner", "coach"]),
+        isActiveOwner(m) ? undefined : eq(s.academyMembers.status, "active"),
+      ),
+    )
+    .orderBy(sql`case ${s.academyMembers.role} when 'owner' then 0 else 1 end`, s.profiles.name);
+  return c.json(rows);
 });
 
-/** Staff approve requests; only the owner grants or removes staff roles. */
-academiesRoutes.patch("/academies/:id/members/:userId", async (c) => {
-  const userId = viewer(c);
+/** The owner accepts a request: the person becomes a coach. Ownership never changes here (an admin transfers it). */
+academiesRoutes.put("/academies/:id/staff/:userId", async (c) => {
+  const { a } = await requireOwner(c, c.req.param("id"));
   const db = c.get("db");
-  const input = await body(c, z.object({ status: z.literal("active").optional(), role: z.enum(ACADEMY_ROLES).optional() }));
-  const a = await findAcademy(c, c.req.param("id"));
-  const actor = await membership(db, a.id, userId);
   const target = await membership(db, a.id, c.req.param("userId"));
-  if (!isActiveStaff(actor)) fail(403, "coachesOnly");
   if (!target) fail(404, "memberNotFound");
-  if (input.role && actor!.role !== "owner") fail(403, "ownerChangesRoles");
-  if (target.role === "owner" && target.userId !== userId) fail(403, "cannotChangeOwner");
-  await db
-    .update(s.academyMembers)
-    .set(input)
-    .where(and(eq(s.academyMembers.academyId, a.id), eq(s.academyMembers.userId, target.userId)));
-  if (input.status === "active" && target.status === "pending") {
-    await db.update(s.profiles).set({ homeAcademyId: a.id }).where(and(eq(s.profiles.userId, target.userId), isNull(s.profiles.homeAcademyId)));
-    await notify(db, "membership_approved", userId, [target.userId], a.id);
-  }
-  if (input.role && input.role !== target.role && (input.role === "coach" || target.role === "coach")) {
-    await notify(db, input.role === "coach" ? "coach_granted" : "coach_revoked", userId, [target.userId], a.id);
+  if (target.status === "pending") {
+    await db
+      .update(s.academyMembers)
+      .set({ status: "active" })
+      .where(and(eq(s.academyMembers.academyId, a.id), eq(s.academyMembers.userId, target.userId)));
+    await notify(db, "membership_approved", viewer(c), [target.userId], a.id);
   }
   return c.body(null, 204);
 });
 
-/** Members leave; staff remove students (and reject requests), who are told; nobody removes the owner. */
-academiesRoutes.delete("/academies/:id/members/:userId", async (c) => {
+/** A coach leaves, or the owner removes them (or declines a request), and they are told. The owner stays. */
+academiesRoutes.delete("/academies/:id/staff/:userId", async (c) => {
   const userId = viewer(c);
   const db = c.get("db");
   const a = await findAcademy(c, c.req.param("id"));
@@ -261,41 +238,8 @@ academiesRoutes.delete("/academies/:id/members/:userId", async (c) => {
   const target = await membership(db, a.id, targetId);
   if (!target) fail(404, "memberNotFound");
   if (target.role === "owner") fail(403, "ownerCannotLeave");
-  if (targetId !== userId) {
-    const actor = await membership(db, a.id, userId);
-    if (!isActiveStaff(actor) || (target.role === "coach" && actor!.role !== "owner")) fail(403, "noPermission");
-  }
+  if (targetId !== userId && !isActiveOwner(await membership(db, a.id, userId))) fail(403, "noPermission");
   await db.delete(s.academyMembers).where(and(eq(s.academyMembers.academyId, a.id), eq(s.academyMembers.userId, targetId)));
-  await db.update(s.profiles).set({ homeAcademyId: null }).where(and(eq(s.profiles.userId, targetId), eq(s.profiles.homeAcademyId, a.id)));
-  if (targetId !== userId) {
-    await notify(db, target.status === "pending" ? "membership_rejected" : "membership_removed", userId, [targetId], a.id);
-  }
+  if (targetId !== userId) await notify(db, target.status === "pending" ? "membership_rejected" : "membership_removed", userId, [targetId], a.id);
   return c.body(null, 204);
-});
-
-/** Sessions logged at this academy in the current month, by active members who show up in rankings. */
-academiesRoutes.get("/academies/:id/ranking", async (c) => {
-  const userId = viewer(c);
-  const db = c.get("db");
-  const a = await findAcademy(c, c.req.param("id"));
-  if ((await membership(db, a.id, userId))?.status !== "active") fail(403, "membersSeeRanking");
-  const monthStart = new Date();
-  monthStart.setUTCDate(1);
-  monthStart.setUTCHours(0, 0, 0, 0);
-  const rows = await db
-    .select({
-      id: s.profiles.userId,
-      name: s.profiles.name,
-      username: s.profiles.username,
-      avatarUrl: s.profiles.avatarUrl,
-      belt: s.profiles.belt,
-      sessions: sql<number>`count(${s.sessions.id})::int`,
-    })
-    .from(s.academyMembers)
-    .innerJoin(s.profiles, eq(s.profiles.userId, s.academyMembers.userId))
-    .innerJoin(s.sessions, and(eq(s.sessions.userId, s.academyMembers.userId), eq(s.sessions.academyId, a.id), gte(s.sessions.startedAt, monthStart)))
-    .where(and(eq(s.academyMembers.academyId, a.id), eq(s.academyMembers.status, "active"), eq(s.profiles.showInRanking, true)))
-    .groupBy(s.profiles.userId, s.profiles.name, s.profiles.username, s.profiles.belt)
-    .orderBy(sql`count(${s.sessions.id}) desc`, s.profiles.name);
-  return c.json(rows.map((r, i) => ({ ...r, rank: i + 1 })));
 });

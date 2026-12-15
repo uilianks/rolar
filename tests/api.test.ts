@@ -1,14 +1,24 @@
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { academyBody, sessionBody, testApi } from "./helpers";
+import * as s from "../server/db/schema";
+import { academyBody, testApi } from "./helpers";
 
 let api: Awaited<ReturnType<typeof testApi>>;
-const minorYear = new Date().getFullYear() - 15;
 
 beforeAll(async () => {
   api = await testApi();
 });
 afterAll(() => api.close());
+
+/** A signed-in account that asked to join the staff and was accepted by the owner. */
+async function coachOf(academyId: string, ownerCookie: string, username: string) {
+  const coach = await api.user(username);
+  await api.call("POST", `/academies/${academyId}/join`, { cookie: coach.cookie });
+  const res = await api.call("PUT", `/academies/${academyId}/staff/${coach.id}`, { cookie: ownerCookie });
+  if (res.status !== 204) throw new Error(`accept coach: ${res.status}`);
+  return coach;
+}
 
 describe("auth and onboarding", () => {
   it("logs in with an e-mail code and starts without a profile", async () => {
@@ -21,7 +31,7 @@ describe("auth and onboarding", () => {
 
   it("rejects requests without a session", async () => {
     expect((await api.call("GET", "/me")).status).toBe(401);
-    expect((await api.call("GET", "/feed")).status).toBe(401);
+    expect((await api.call("GET", "/academies?q=tatame")).status).toBe(401);
   });
 
   it("refuses users under 13", async () => {
@@ -44,99 +54,7 @@ describe("auth and onboarding", () => {
   });
 });
 
-describe("session visibility", () => {
-  it("applies public / followers / private and blocks", async () => {
-    const owner = await api.user("dono");
-    const fan = await api.user("seguidor");
-    const stranger = await api.user("estranho");
-
-    const pub = await api.call("POST", "/sessions", { cookie: owner.cookie, json: sessionBody({ visibility: "public" }) });
-    const fol = await api.call("POST", "/sessions", { cookie: owner.cookie, json: sessionBody({ visibility: "followers" }) });
-    const priv = await api.call("POST", "/sessions", { cookie: owner.cookie, json: sessionBody({ visibility: "private" }) });
-    expect(pub.status).toBe(201);
-
-    expect((await api.call("POST", `/users/${owner.id}/follow`, { cookie: fan.cookie })).status).toBe(204);
-
-    const see = async (u: { cookie: string }, id: string) => (await api.call("GET", `/sessions/${id}`, { cookie: u.cookie })).status;
-    expect(await see(owner, priv.data.id)).toBe(200);
-    expect(await see(fan, pub.data.id)).toBe(200);
-    expect(await see(fan, fol.data.id)).toBe(200);
-    expect(await see(fan, priv.data.id)).toBe(404);
-    expect(await see(stranger, pub.data.id)).toBe(200);
-    expect(await see(stranger, fol.data.id)).toBe(404);
-
-    const feed = await api.call("GET", "/feed", { cookie: fan.cookie });
-    expect(feed.data.items.map((s: { id: string }) => s.id).sort()).toEqual([pub.data.id, fol.data.id].sort());
-
-    // Blocking hides even public sessions and removes the follow.
-    await api.call("POST", `/users/${fan.id}/block`, { cookie: owner.cookie });
-    expect(await see(fan, pub.data.id)).toBe(404);
-    expect((await api.call("GET", "/feed", { cookie: fan.cookie })).data.items).toHaveLength(0);
-    expect((await api.call("POST", `/users/${owner.id}/follow`, { cookie: fan.cookie })).status).toBe(403);
-  });
-
-  it("only lets the owner edit or delete", async () => {
-    const a = await api.user("editora");
-    const b = await api.user("intrusa");
-    const s = await api.call("POST", "/sessions", { cookie: a.cookie, json: sessionBody({ visibility: "public" }) });
-    expect((await api.call("PATCH", `/sessions/${s.data.id}`, { cookie: b.cookie, json: { rpe: 2 } })).status).toBe(404);
-    expect((await api.call("DELETE", `/sessions/${s.data.id}`, { cookie: b.cookie })).status).toBe(404);
-    const edited = await api.call("PATCH", `/sessions/${s.data.id}`, { cookie: a.cookie, json: { rpe: 9, title: "Rolas" } });
-    expect(edited.data).toMatchObject({ rpe: 9, title: "Rolas" });
-    expect((await api.call("DELETE", `/sessions/${s.data.id}`, { cookie: a.cookie })).status).toBe(204);
-  });
-});
-
-describe("minors", () => {
-  it("never publishes publicly, is not searchable and is followable only within an academy", async () => {
-    const teen = await api.user("adolescente", { birthYear: minorYear });
-    const adult = await api.user("adulto");
-
-    const s = await api.call("POST", "/sessions", { cookie: teen.cookie, json: sessionBody({ visibility: "public" }) });
-    expect(s.data.visibility).toBe("followers");
-
-    const search = await api.call("GET", "/users?q=adolesc", { cookie: adult.cookie });
-    expect(search.data).toHaveLength(0);
-
-    expect((await api.call("POST", `/users/${teen.id}/follow`, { cookie: adult.cookie })).status).toBe(403);
-
-    // Same academy (both active) → allowed.
-    const academy = { data: await api.approvedAcademy(adult.cookie, { name: "Equipe Teste" }) };
-    await api.call("POST", `/academies/${academy.data.id}/join`, { cookie: teen.cookie });
-    await api.call("PATCH", `/academies/${academy.data.id}/members/${teen.id}`, { cookie: adult.cookie, json: { status: "active" } });
-    expect((await api.call("POST", `/users/${teen.id}/follow`, { cookie: adult.cookie })).status).toBe(204);
-  });
-});
-
-describe("social", () => {
-  it("notifies on oss, comment and follow", async () => {
-    const a = await api.user("ana");
-    const b = await api.user("bruno");
-    const s = await api.call("POST", "/sessions", { cookie: a.cookie, json: sessionBody({ visibility: "public" }) });
-    await api.call("POST", `/users/${a.id}/follow`, { cookie: b.cookie });
-    await api.call("POST", `/sessions/${s.data.id}/oss`, { cookie: b.cookie });
-    await api.call("POST", `/sessions/${s.data.id}/oss`, { cookie: b.cookie }); // idempotent
-    await api.call("POST", `/sessions/${s.data.id}/comments`, { cookie: b.cookie, json: { body: "Oss!" } });
-
-    const detail = await api.call("GET", `/sessions/${s.data.id}`, { cookie: a.cookie });
-    expect(detail.data).toMatchObject({ ossCount: 1, commentCount: 1 });
-    expect(detail.data.comments[0].body).toBe("Oss!");
-
-    const notes = await api.call("GET", "/me/notifications", { cookie: a.cookie });
-    expect(notes.data.map((n: { type: string }) => n.type).sort()).toEqual(["comment", "follow", "oss"]);
-    expect((await api.call("GET", "/me", { cookie: a.cookie })).data.unreadNotifications).toBe(3);
-    await api.call("POST", "/me/notifications/read", { cookie: a.cookie });
-    expect((await api.call("GET", "/me", { cookie: a.cookie })).data.unreadNotifications).toBe(0);
-  });
-
-  it("lets the session owner delete others' comments", async () => {
-    const a = await api.user("carla");
-    const b = await api.user("diego");
-    const s = await api.call("POST", "/sessions", { cookie: a.cookie, json: sessionBody({ visibility: "public" }) });
-    const c = await api.call("POST", `/sessions/${s.data.id}/comments`, { cookie: b.cookie, json: { body: "spam" } });
-    expect((await api.call("DELETE", `/comments/${c.data.id}`, { cookie: a.cookie })).status).toBe(204);
-  });
-
+describe("reports", () => {
   it("accepts reports", async () => {
     const a = await api.user("relatora");
     const res = await api.call("POST", "/reports", { cookie: a.cookie, json: { targetType: "user", targetId: "x", reason: "perfil falso" } });
@@ -144,57 +62,95 @@ describe("social", () => {
   });
 });
 
-describe("academies", () => {
-  it("handles join requests, roles, members and ranking", async () => {
-    const owner = await api.user("mestre");
-    const coach = await api.user("professor");
-    const student = await api.user("aluno");
-
-    const a = { data: await api.approvedAcademy(owner.cookie) };
-    expect(a.data).toMatchObject({ slug: "tatame-centro", country: "PT" });
-    const id = a.data.id;
-
-    await api.call("POST", `/academies/${id}/join`, { cookie: coach.cookie });
-    await api.call("POST", `/academies/${id}/join`, { cookie: student.cookie });
-
-    // Pending members cannot see the member list; staff see pending requests.
-    expect((await api.call("GET", `/academies/${id}/members`, { cookie: student.cookie })).status).toBe(403);
-    const pending = await api.call("GET", `/academies/${id}/members`, { cookie: owner.cookie });
-    expect(pending.data.filter((m: { status: string }) => m.status === "pending")).toHaveLength(2);
-
-    await api.call("PATCH", `/academies/${id}/members/${coach.id}`, { cookie: owner.cookie, json: { status: "active", role: "coach" } });
-    // A coach approves students but cannot grant roles.
-    expect((await api.call("PATCH", `/academies/${id}/members/${student.id}`, { cookie: coach.cookie, json: { role: "coach" } })).status).toBe(403);
-    expect((await api.call("PATCH", `/academies/${id}/members/${student.id}`, { cookie: coach.cookie, json: { status: "active" } })).status).toBe(204);
-
-    // Approval sets the home academy, so new sessions default to it.
-    const s = await api.call("POST", "/sessions", { cookie: student.cookie, json: sessionBody() });
-    expect(s.data.academy?.id).toBe(id);
-
-    const ranking = await api.call("GET", `/academies/${id}/ranking`, { cookie: student.cookie });
-    expect(ranking.data[0]).toMatchObject({ username: "aluno", sessions: 1, rank: 1 });
-
-    const feed = await api.call("GET", "/feed?scope=academy", { cookie: coach.cookie });
-    expect(feed.status).toBe(200);
-
-    // Nobody removes the owner; a student can leave.
-    expect((await api.call("DELETE", `/academies/${id}/members/${owner.id}`, { cookie: coach.cookie })).status).toBe(403);
-    expect((await api.call("DELETE", `/academies/${id}/members/${student.id}`, { cookie: student.cookie })).status).toBe(204);
+describe("bad requests", () => {
+  it("answers 400, never 500, to input that fails validation", async () => {
+    const owner = await api.user("dona_pedidos");
+    const a = await api.approvedAcademy(owner.cookie, { name: "Academia Pedidos", instagram: "pedidos" });
+    const k = await api.call("POST", `/academies/${a.id}/classes`, { cookie: owner.cookie, json: { weekday: 1, startTime: "19:00", durationMin: 60, title: "Gi", kind: "gi" } });
+    expect((await api.call("GET", `/academies/${a.id}/calendar`, { cookie: owner.cookie })).status).toBe(400);
+    expect((await api.call("GET", `/academies/${a.id}/classes/${k.data.id}/attendance?date=abc`, { cookie: owner.cookie, lang: "pt" })).data).toEqual({ error: "Pedido inválido" });
+    expect((await api.call("POST", `/academies/${a.id}/students`, { cookie: owner.cookie, json: { name: "Ana Lima", belt: "rainbow", stripes: 0 } })).status).toBe(400);
+    // A change that changes nothing is not an error.
+    expect((await api.call("PATCH", "/me/profile", { cookie: owner.cookie, json: {} })).data.username).toBe("dona_pedidos");
   });
 
-  it("rejects sessions tagged with an academy the user is not in", async () => {
-    const owner = await api.user("dona2");
-    const other = await api.user("fora");
-    const a = { data: await api.approvedAcademy(owner.cookie, { name: "Outra Equipe" }) };
-    const res = await api.call("POST", "/sessions", { cookie: other.cookie, json: sessionBody({ academyId: a.data.id }) });
-    expect(res.status).toBe(400);
+  it("stores web links only", async () => {
+    const owner = await api.user("dona_links");
+    const event = (url: string) => ({ kind: "seminar", title: "Seminário", startsAt: new Date(Date.now() + 86_400_000).toISOString(), url });
+    const a = await api.approvedAcademy(owner.cookie, { name: "Academia Links", instagram: "links" });
+    expect((await api.call("POST", `/academies/${a.id}/events`, { cookie: owner.cookie, json: event("javascript:alert(1)") })).status).toBe(400);
+    expect((await api.call("POST", `/academies/${a.id}/events`, { cookie: owner.cookie, json: event("https://exemplo.pt/seminario") })).status).toBe(201);
+    expect((await api.call("POST", "/academies", { cookie: (await api.user("outra_links")).cookie, json: academyBody({ name: "Com Site", website: "tel:112" }) })).status).toBe(400);
+  });
+});
+
+describe("staff", () => {
+  it("is the owner plus the coaches the owner accepts", async () => {
+    const owner = await api.user("mestre");
+    const coach = await api.user("professor");
+    const other = await api.user("curioso");
+    const a = await api.approvedAcademy(owner.cookie);
+    expect(a).toMatchObject({ slug: "tatame-centro", country: "PT" });
+    const base = `/academies/${a.id}`;
+    const latest = async (cookie: string) => (await api.call("GET", "/me/notifications", { cookie })).data[0];
+
+    // Asking to join opens nothing until the owner accepts.
+    expect((await api.call("POST", `${base}/join`, { cookie: coach.cookie })).status).toBe(204);
+    expect((await api.call("GET", `${base}/students`, { cookie: coach.cookie })).status).toBe(403);
+    expect((await api.call("GET", `${base}/staff`, { cookie: coach.cookie })).status).toBe(403);
+    expect((await api.call("GET", base, { cookie: coach.cookie })).data.membership).toEqual({ role: "coach", status: "pending" });
+    expect(await latest(owner.cookie)).toMatchObject({ type: "membership_request", targetId: a.id });
+    const asked = await api.call("GET", `${base}/staff`, { cookie: owner.cookie });
+    expect(asked.data.map((m: { name: string; role: string; status: string }) => [m.name, m.role, m.status])).toEqual([
+      ["mestre", "owner", "active"],
+      ["professor", "coach", "pending"],
+    ]);
+
+    // Only the owner accepts.
+    await api.call("POST", `${base}/join`, { cookie: other.cookie });
+    expect((await api.call("PUT", `${base}/staff/${other.id}`, { cookie: coach.cookie })).status).toBe(403);
+    expect((await api.call("PUT", `${base}/staff/${coach.id}`, { cookie: owner.cookie })).status).toBe(204);
+    expect(await latest(coach.cookie)).toMatchObject({ type: "membership_approved", targetId: a.id });
+    expect((await api.call("GET", `${base}/students`, { cookie: coach.cookie })).status).toBe(200);
+    expect((await api.call("GET", "/me", { cookie: coach.cookie })).data.memberships).toEqual([expect.objectContaining({ role: "coach", status: "active" })]);
+    // A coach sees the team, not who is waiting; and never accepts anyone.
+    const team = await api.call("GET", `${base}/staff`, { cookie: coach.cookie });
+    expect(team.data.map((m: { name: string }) => m.name)).toEqual(["mestre", "professor"]);
+    expect((await api.call("PUT", `${base}/staff/${other.id}`, { cookie: coach.cookie })).status).toBe(403);
+
+    // Declining, removing and leaving. The owner stays.
+    expect((await api.call("DELETE", `${base}/staff/${other.id}`, { cookie: coach.cookie })).status).toBe(403);
+    expect((await api.call("DELETE", `${base}/staff/${other.id}`, { cookie: owner.cookie })).status).toBe(204);
+    expect(await latest(other.cookie)).toMatchObject({ type: "membership_rejected" });
+    expect((await api.call("DELETE", `${base}/staff/${owner.id}`, { cookie: owner.cookie })).status).toBe(403);
+    expect((await api.call("DELETE", `${base}/staff/${coach.id}`, { cookie: coach.cookie })).status).toBe(204);
+    expect((await api.call("GET", `${base}/students`, { cookie: coach.cookie })).status).toBe(403);
+  });
+
+  it("opens nothing to an account from when students signed in", async () => {
+    const owner = await api.user("mestre_antigo");
+    const pupil = await api.user("aluno_antigo");
+    const a = await api.approvedAcademy(owner.cookie, { name: "Academia Antiga", instagram: "antiga" });
+    await api.db.insert(s.academyMembers).values({ academyId: a.id, userId: pupil.id, role: "student", status: "active" });
+    const base = `/academies/${a.id}`;
+
+    for (const path of ["students", "staff", "classes", "ranking", "inactive", "attendance/pending", "attendance/today", "events", "medals", "billing", "plans", "finance"]) {
+      expect([path, (await api.call("GET", `${base}/${path}`, { cookie: pupil.cookie })).status]).toEqual([path, 403]);
+    }
+    expect((await api.call("GET", "/me", { cookie: pupil.cookie })).data.memberships).toEqual([]);
+    expect((await api.call("GET", base, { cookie: pupil.cookie })).data.membership).toBeNull();
+
+    // They can still ask to join the staff, like anyone else.
+    expect((await api.call("POST", `${base}/join`, { cookie: pupil.cookie })).status).toBe(204);
+    expect((await api.call("GET", base, { cookie: pupil.cookie })).data.membership).toEqual({ role: "coach", status: "pending" });
+    expect((await api.call("GET", `${base}/students`, { cookie: pupil.cookie })).status).toBe(403);
   });
 });
 
 describe("academy verification", () => {
   it("keeps a new academy hidden until an admin approves it", async () => {
     const owner = await api.user("donaverif");
-    const student = await api.user("alunoverif");
+    const other = await api.user("outroverif");
     const adm = await api.user("admin").catch(() => null);
     const adminCookie = adm?.cookie ?? (await api.signIn("admin@example.com"));
 
@@ -210,12 +166,12 @@ describe("academy verification", () => {
     // One open registration per person.
     expect((await api.call("POST", "/academies", { cookie: owner.cookie, json: academyBody({ name: "Segunda" }) })).status).toBe(409);
 
-    // Hidden from search and from other users, closed to members and to session tagging.
-    const search = await api.call("GET", "/academies?q=Verificada", { cookie: student.cookie });
+    // Hidden from search and from other accounts, and not usable yet, not even by its owner.
+    const search = await api.call("GET", "/academies?q=Verificada", { cookie: other.cookie });
     expect(search.data).toHaveLength(0);
-    expect((await api.call("GET", `/academies/${id}`, { cookie: student.cookie })).status).toBe(404);
-    expect((await api.call("POST", `/academies/${id}/join`, { cookie: student.cookie })).status).toBe(404);
-    expect((await api.call("POST", "/sessions", { cookie: owner.cookie, json: sessionBody({ academyId: id }) })).status).toBe(400);
+    expect((await api.call("GET", `/academies/${id}`, { cookie: other.cookie })).status).toBe(404);
+    expect((await api.call("POST", `/academies/${id}/join`, { cookie: other.cookie })).status).toBe(404);
+    expect((await api.call("POST", `/academies/${id}/students`, { cookie: owner.cookie, json: { name: "Ana Lima", belt: "white", stripes: 0 } })).status).toBe(403);
 
     // The owner follows the review.
     const own = await api.call("GET", `/academies/${id}`, { cookie: owner.cookie });
@@ -244,39 +200,106 @@ describe("academy verification", () => {
     const ownerNotes = await api.call("GET", "/me/notifications", { cookie: owner.cookie });
     expect(ownerNotes.data[0].type).toBe("academy_rejected");
 
-    expect((await api.call("PUT", `/academies/${id}`, { cookie: student.cookie, json: academyBody() })).status).toBe(404);
+    expect((await api.call("PUT", `/academies/${id}`, { cookie: other.cookie, json: academyBody() })).status).toBe(404);
     const resent = await api.call("PUT", `/academies/${id}`, { cookie: owner.cookie, json: academyBody({ name: "Academia Verificada", website: "https://verificada.pt" }) });
     expect(resent.data).toMatchObject({ status: "pending", reviewNote: null });
 
     expect((await api.call("POST", `/admin/academies/${id}/review`, { cookie: adminCookie, json: { decision: "approve" } })).status).toBe(204);
     expect((await api.call("POST", `/admin/academies/${id}/review`, { cookie: adminCookie, json: { decision: "reject", note: "de novo" } })).status).toBe(409);
 
-    // Approved: searchable, joinable, and the owner's home academy.
-    expect((await api.call("GET", "/academies?q=Verificada", { cookie: student.cookie })).data).toHaveLength(1);
-    expect((await api.call("POST", `/academies/${id}/join`, { cookie: student.cookie })).status).toBe(204);
-    expect((await api.call("GET", "/me", { cookie: owner.cookie })).data.profile.homeAcademyId).toBe(id);
+    // Approved: searchable, open to coaches asking to join, and ready for the owner to use.
+    expect((await api.call("GET", "/academies?q=Verificada", { cookie: other.cookie })).data).toEqual([expect.objectContaining({ id, studentCount: 0 })]);
+    expect((await api.call("POST", `/academies/${id}/join`, { cookie: other.cookie })).status).toBe(204);
+    expect((await api.call("POST", `/academies/${id}/students`, { cookie: owner.cookie, json: { name: "Ana Lima", belt: "white", stripes: 0 } })).status).toBe(201);
+    expect((await api.call("GET", "/academies?q=Verificada", { cookie: other.cookie })).data[0].studentCount).toBe(1);
     expect((await api.call("PUT", `/academies/${id}`, { cookie: owner.cookie, json: academyBody() })).status).toBe(409);
   });
 });
 
+describe("students", () => {
+  it("are records kept by the staff; only the owner erases one", async () => {
+    const owner = await api.user("mestre_fichas");
+    const outsider = await api.user("fora_fichas");
+    const a = await api.approvedAcademy(owner.cookie, { name: "Academia Fichas", instagram: "fichas" });
+    const coach = await coachOf(a.id, owner.cookie, "coach_fichas");
+    const rival = await api.user("mestre_rival");
+    const b = await api.approvedAcademy(rival.cookie, { name: "Academia Rival", instagram: "rival" });
+    const base = `/academies/${a.id}/students`;
+
+    expect((await api.call("POST", base, { cookie: outsider.cookie, json: { name: "Ana Lima", belt: "white", stripes: 0 } })).status).toBe(403);
+    expect((await api.call("POST", base, { cookie: coach.cookie, json: { name: "A", belt: "white", stripes: 0 } })).status).toBe(400);
+    expect((await api.call("POST", base, { cookie: coach.cookie, json: { name: "Ana Lima", belt: "white", stripes: 0, phone: "liga-me" } })).status).toBe(400);
+    const ana = await api.call("POST", base, { cookie: coach.cookie, json: { name: "Ana Lima", belt: "grey", stripes: 2, birthDate: "2016-05-04", phone: "+351 912 345 678" } });
+    expect(ana.status).toBe(201);
+    expect(ana.data).toMatchObject({ name: "Ana Lima", belt: "grey", stripes: 2, birthDate: "2016-05-04", phone: "+351 912 345 678", active: true });
+    // The form sends empty fields as "".
+    const rui = await api.call("POST", base, { cookie: owner.cookie, json: { name: "Rui Paz", belt: "white", stripes: 4, birthDate: "", phone: "" } });
+    expect(rui.data).toMatchObject({ birthDate: null, phone: null });
+
+    const list = await api.call("GET", base, { cookie: coach.cookie });
+    expect(list.data.map((x: { name: string; attendance30d: number }) => [x.name, x.attendance30d])).toEqual([["Ana Lima", 0], ["Rui Paz", 0]]);
+    // Fees are the owner's business: the record the staff share says nothing about them.
+    expect(list.data[0]).not.toHaveProperty("planId");
+
+    // Someone who leaves is marked inactive; the record stays.
+    const left = await api.call("PUT", `${base}/${ana.data.id}`, { cookie: coach.cookie, json: { name: "Ana Lima", belt: "grey", stripes: 3, active: false } });
+    expect(left.data).toMatchObject({ stripes: 3, active: false, phone: null });
+
+    // A graduation updates the belt on the record; one from the past, added later, does not.
+    const path = `${base}/${rui.data.id}`;
+    const today = new Date().toISOString().slice(0, 10);
+    expect((await api.call("POST", `${path}/promotions`, { cookie: outsider.cookie, json: { belt: "blue", stripes: 0, promotedOn: today } })).status).toBe(403);
+    const blue = await api.call("POST", `${path}/promotions`, { cookie: coach.cookie, json: { belt: "blue", stripes: 0, promotedOn: today } });
+    expect(blue.status).toBe(201);
+    await api.call("POST", `${path}/promotions`, { cookie: coach.cookie, json: { belt: "white", stripes: 4, promotedOn: "2024-01-10" } });
+    const detail = await api.call("GET", path, { cookie: owner.cookie });
+    expect(detail.data).toMatchObject({ name: "Rui Paz", belt: "blue", stripes: 0 });
+    expect(detail.data.promotions.map((p: { belt: string; promotedOn: string }) => [p.belt, p.promotedOn])).toEqual([["blue", today], ["white", "2024-01-10"]]);
+    // Taking back a graduation recorded by mistake puts the record back on the one before it...
+    expect((await api.call("DELETE", `${path}/promotions/${blue.data.id}`, { cookie: coach.cookie })).status).toBe(204);
+    const back = (await api.call("GET", path, { cookie: owner.cookie })).data;
+    expect(back).toMatchObject({ belt: "white", stripes: 4 });
+    expect(back.promotions).toHaveLength(1);
+    // ...but a belt set by hand on the record is left alone.
+    const old = await api.call("POST", `${path}/promotions`, { cookie: coach.cookie, json: { belt: "white", stripes: 2, promotedOn: "2023-05-01" } });
+    await api.call("PUT", path, { cookie: coach.cookie, json: { name: "Rui Paz", belt: "purple", stripes: 1 } });
+    await api.call("DELETE", `${path}/promotions/${old.data.id}`, { cookie: coach.cookie });
+    expect((await api.call("GET", path, { cookie: owner.cookie })).data).toMatchObject({ belt: "purple", stripes: 1 });
+
+    // Another academy's staff never reach these records, not even by id.
+    expect((await api.call("GET", `/academies/${b.id}/students/${rui.data.id}`, { cookie: rival.cookie })).status).toBe(404);
+    expect((await api.call("PUT", `/academies/${b.id}/students/${rui.data.id}`, { cookie: rival.cookie, json: { name: "Meu Agora", belt: "white", stripes: 0 } })).status).toBe(404);
+    expect((await api.call("GET", path, { cookie: rival.cookie })).status).toBe(403);
+
+    expect((await api.call("DELETE", path, { cookie: coach.cookie })).status).toBe(403);
+    expect((await api.call("DELETE", path, { cookie: owner.cookie })).status).toBe(204);
+    expect((await api.call("GET", base, { cookie: owner.cookie })).data).toHaveLength(1);
+    expect(await api.db.select().from(s.studentPromotions).where(eq(s.studentPromotions.studentId, rui.data.id))).toHaveLength(0);
+  });
+});
+
 describe("timetable and roll call", () => {
-  it("shows classes to everyone and lets only staff take attendance", async () => {
+  it("is the staff's; a roll call marks the academy's own students", async () => {
     const owner = await api.user("mestrechamada");
-    const student = await api.user("alunochamada");
     const outsider = await api.user("forachamada");
     const a = await api.approvedAcademy(owner.cookie, { name: "Academia Chamada", instagram: "chamada" });
-    await api.call("POST", `/academies/${a.id}/join`, { cookie: student.cookie });
-    await api.call("PATCH", `/academies/${a.id}/members/${student.id}`, { cookie: owner.cookie, json: { status: "active" } });
+    const base = `/academies/${a.id}`;
+    const student = async (academy: string, cookie: string, name: string) =>
+      (await api.call("POST", `/academies/${academy}/students`, { cookie, json: { name, belt: "white", stripes: 0 } })).data.id as string;
+    const ana = await student(a.id, owner.cookie, "Ana Lima");
+    const rui = await student(a.id, owner.cookie, "Rui Paz");
+    const rival = await api.user("rivalchamada");
+    const b = await api.approvedAcademy(rival.cookie, { name: "Academia Vizinha", instagram: "vizinha" });
+    const stranger = await student(b.id, rival.cookie, "De Fora");
 
     const gi = { weekday: 1, startTime: "19:00", durationMin: 90, title: "Gi todos os níveis", kind: "gi" };
-    expect((await api.call("POST", `/academies/${a.id}/classes`, { cookie: student.cookie, json: gi })).status).toBe(403);
-    expect((await api.call("POST", `/academies/${a.id}/classes`, { cookie: owner.cookie, json: { ...gi, startTime: "25:00" } })).status).toBe(400);
-    const k = await api.call("POST", `/academies/${a.id}/classes`, { cookie: owner.cookie, json: gi });
+    expect((await api.call("POST", `${base}/classes`, { cookie: outsider.cookie, json: gi })).status).toBe(403);
+    expect((await api.call("POST", `${base}/classes`, { cookie: owner.cookie, json: { ...gi, startTime: "25:00" } })).status).toBe(400);
+    const k = await api.call("POST", `${base}/classes`, { cookie: owner.cookie, json: gi });
     expect(k.status).toBe(201);
-    await api.call("POST", `/academies/${a.id}/classes`, { cookie: owner.cookie, json: { ...gi, weekday: 6, startTime: "10:00", title: "Open mat", kind: "open_mat" } });
-
-    // The timetable is public, like the address.
-    const list = await api.call("GET", `/academies/${a.id}/classes`, { cookie: outsider.cookie });
+    await api.call("POST", `${base}/classes`, { cookie: owner.cookie, json: { ...gi, weekday: 6, startTime: "10:00", title: "Open mat", kind: "open_mat" } });
+    expect((await api.call("GET", `${base}/classes`, { cookie: outsider.cookie })).status).toBe(403);
+    const list = await api.call("GET", `${base}/classes`, { cookie: owner.cookie });
     expect(list.data.map((x: { title: string }) => x.title)).toEqual(["Gi todos os níveis", "Open mat"]);
 
     // Last Monday (or today, if it is Monday).
@@ -284,112 +307,103 @@ describe("timetable and roll call", () => {
     d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
     const monday = d.toISOString().slice(0, 10);
     const tuesday = new Date(d.getTime() + 86_400_000).toISOString().slice(0, 10);
-    const path = `/academies/${a.id}/classes/${k.data.id}/attendance`;
+    const weekBefore = new Date(d.getTime() - 7 * 86_400_000).toISOString().slice(0, 10);
+    const path = `${base}/classes/${k.data.id}/attendance`;
+    const pending = async () => (await api.call("GET", `${base}/attendance/pending?tz=UTC`, { cookie: owner.cookie })).data;
+    const marks = async (date: string) =>
+      (await api.call("GET", `${path}?date=${date}&tz=UTC`, { cookie: owner.cookie })).data.students.map((x: { name: string; present: boolean }) => [x.name, x.present]);
 
-    // The student logs the class themselves; the professor has not taken the roll yet.
-    await api.call("POST", "/sessions", { cookie: student.cookie, json: sessionBody({ academyId: a.id, startedAt: `${monday}T19:10:00Z` }) });
-    // A session at another time that day is not this class.
-    await api.call("POST", "/sessions", { cookie: owner.cookie, json: sessionBody({ academyId: a.id, startedAt: `${monday}T07:00:00Z` }) });
+    expect((await api.call("GET", `${path}?date=${monday}&tz=UTC`, { cookie: outsider.cookie })).status).toBe(403);
+    expect(await marks(monday)).toEqual([["Ana Lima", false], ["Rui Paz", false]]);
 
-    expect((await api.call("GET", `${path}?date=${monday}&tz=UTC`, { cookie: student.cookie })).status).toBe(403);
-    const sheet = await api.call("GET", `${path}?date=${monday}&tz=UTC`, { cookie: owner.cookie });
-    expect(sheet.data.members.map((m: { username: string; present: boolean; logged: boolean }) => [m.username, m.present, m.logged])).toEqual([
-      ["alunochamada", false, true],
-      ["mestrechamada", false, false],
-    ]);
-    const pending = await api.call("GET", `/academies/${a.id}/attendance/pending?tz=UTC`, { cookie: owner.cookie });
-    expect(pending.data).toEqual([expect.objectContaining({ date: monday, logged: 1, class: expect.objectContaining({ id: k.data.id }) })]);
-    expect((await api.call("GET", `/academies/${a.id}/attendance/pending?tz=UTC`, { cookie: student.cookie })).status).toBe(403);
+    // A class added to the timetable today did not happen before today.
+    const mondayIsToday = monday === new Date().toISOString().slice(0, 10);
+    if (!mondayIsToday) expect(await pending()).toEqual([]);
+    await api.db.update(s.academyClasses).set({ createdAt: new Date(Date.now() - 30 * 86_400_000) }).where(eq(s.academyClasses.academyId, a.id));
+    const todo = (await pending()).filter((p: { class: { id: string } }) => p.class.id === k.data.id);
+    // Before 19:00 UTC on a Monday, today's class has not started yet.
+    if (!mondayIsToday) expect(todo).toEqual([expect.objectContaining({ date: monday })]);
+    expect((await api.call("GET", `${base}/attendance/pending?tz=UTC`, { cookie: outsider.cookie })).status).toBe(403);
 
-    expect((await api.call("PUT", path, { cookie: owner.cookie, json: { date: tuesday, userIds: [student.id] } })).status).toBe(400);
-    expect((await api.call("PUT", path, { cookie: owner.cookie, json: { date: monday, userIds: [outsider.id] } })).status).toBe(400);
-    expect((await api.call("PUT", path, { cookie: student.cookie, json: { date: monday, userIds: [student.id] } })).status).toBe(403);
-    const saved = await api.call("PUT", path, { cookie: owner.cookie, json: { date: monday, userIds: [student.id, owner.id] } });
+    expect((await api.call("PUT", path, { cookie: owner.cookie, json: { date: tuesday, studentIds: [ana] } })).status).toBe(400);
+    expect((await api.call("PUT", path, { cookie: owner.cookie, json: { date: monday, studentIds: [stranger] } })).status).toBe(400);
+    expect((await api.call("PUT", path, { cookie: outsider.cookie, json: { date: monday, studentIds: [ana] } })).status).toBe(403);
+    const saved = await api.call("PUT", path, { cookie: owner.cookie, json: { date: monday, studentIds: [ana, rui, ana], topic: "Raspagem de gancho" } });
     expect(saved.data).toEqual({ present: 2 });
-    expect((await api.call("GET", `/academies/${a.id}/attendance/pending?tz=UTC`, { cookie: owner.cookie })).data).toEqual([]);
+    expect((await pending()).filter((p: { class: { id: string } }) => p.class.id === k.data.id)).toEqual([]);
 
-    // The student is nudged to log the session, once, and can load the class to prefill it.
-    const notes = await api.call("GET", "/me/notifications", { cookie: student.cookie });
-    expect(notes.data[0]).toMatchObject({ type: "attendance_confirmed", targetId: `${k.data.id}/${monday}` });
-    await api.call("PUT", path, { cookie: owner.cookie, json: { date: monday, userIds: [student.id] } });
-    const again = await api.call("GET", "/me/notifications", { cookie: student.cookie });
-    expect(again.data.filter((n: { type: string }) => n.type === "attendance_confirmed")).toHaveLength(1);
-    expect((await api.call("GET", `/classes/${k.data.id}`, { cookie: student.cookie })).data).toMatchObject({ title: "Gi todos os níveis", durationMin: 90 });
+    // Saving again takes off only who was un-ticked: a name the sheet does not mention stays (tests/kiosk.test.ts).
+    await api.call("PUT", path, { cookie: owner.cookie, json: { date: monday, studentIds: [ana], topic: "Raspagem de gancho" } });
+    expect(await marks(monday)).toEqual([["Ana Lima", true], ["Rui Paz", true]]);
+    await api.call("PUT", path, { cookie: owner.cookie, json: { date: monday, studentIds: [ana], untickedIds: [rui], topic: "Raspagem de gancho" } });
+    expect(await marks(monday)).toEqual([["Ana Lima", true], ["Rui Paz", false]]);
+    expect((await api.call("GET", `${path}?date=${monday}&tz=UTC`, { cookie: owner.cookie })).data).toMatchObject({ topic: "Raspagem de gancho", cancelled: false });
+    // A roll call with nobody present is still a roll call taken.
+    await api.call("PUT", path, { cookie: owner.cookie, json: { date: weekBefore, studentIds: [] } });
+    expect((await pending()).some((p: { date: string; class: { id: string } }) => p.class.id === k.data.id && p.date === weekBefore)).toBe(false);
 
-    const marked = await api.call("GET", `${path}?date=${monday}&tz=UTC`, { cookie: owner.cookie });
-    expect(marked.data.members.filter((m: { present: boolean }) => m.present)).toHaveLength(1);
-
-    // Staff see attendance counts in the member list; students do not.
-    const staffView = await api.call("GET", `/academies/${a.id}/members`, { cookie: owner.cookie });
-    expect(staffView.data.find((m: { id: string }) => m.id === student.id).attendance30d).toBe(1);
-    const studentView = await api.call("GET", `/academies/${a.id}/members`, { cookie: student.cookie });
-    expect(studentView.data[0].attendance30d).toBeUndefined();
+    // Someone who left stays on the sheets they were marked on, and off the others.
+    await api.call("PUT", `${base}/students/${ana}`, { cookie: owner.cookie, json: { name: "Ana Lima", belt: "white", stripes: 0, active: false } });
+    expect(await marks(monday)).toEqual([["Ana Lima", true], ["Rui Paz", false]]);
+    expect(await marks(weekBefore)).toEqual([["Rui Paz", false]]);
 
     // Archiving hides the class but keeps the history.
-    expect((await api.call("DELETE", `/academies/${a.id}/classes/${k.data.id}`, { cookie: owner.cookie })).status).toBe(204);
-    expect((await api.call("GET", `/academies/${a.id}/classes`, { cookie: owner.cookie })).data).toHaveLength(1);
-    const after = await api.call("GET", `/academies/${a.id}/members`, { cookie: owner.cookie });
-    expect(after.data.find((m: { id: string }) => m.id === student.id).attendance30d).toBe(1);
-  });
-});
+    const counts = async () => (await api.call("GET", `${base}/students`, { cookie: owner.cookie })).data.map((x: { name: string; attendance30d: number }) => [x.name, x.attendance30d]);
+    expect(await counts()).toEqual([["Ana Lima", 1], ["Rui Paz", 0]]);
+    expect((await api.call("DELETE", `${base}/classes/${k.data.id}`, { cookie: owner.cookie })).status).toBe(204);
+    expect((await api.call("GET", `${base}/classes`, { cookie: owner.cookie })).data).toHaveLength(1);
+    expect(await counts()).toEqual([["Ana Lima", 1], ["Rui Paz", 0]]);
 
-describe("promotions", () => {
-  it("are confirmed only by academy staff, never by oneself", async () => {
-    const owner = await api.user("faixapreta", { belt: "black" });
-    const student = await api.user("graduando");
-    const a = { data: await api.approvedAcademy(owner.cookie, { name: "Equipe Graduação" }) };
-    await api.call("POST", `/academies/${a.data.id}/join`, { cookie: student.cookie });
-    await api.call("PATCH", `/academies/${a.data.id}/members/${student.id}`, { cookie: owner.cookie, json: { status: "active" } });
-
-    const p = await api.call("POST", "/promotions", {
-      cookie: student.cookie,
-      json: { belt: "blue", stripes: 0, promotedOn: "2026-10-01", academyId: a.data.id },
-    });
-    expect(p.status).toBe(201);
-    expect((await api.call("GET", "/me", { cookie: student.cookie })).data.profile.belt).toBe("blue");
-
-    expect((await api.call("POST", `/promotions/${p.data.id}/confirm`, { cookie: student.cookie })).status).toBe(403);
-    expect((await api.call("GET", "/promotions/pending", { cookie: owner.cookie })).data).toHaveLength(1);
-    expect((await api.call("POST", `/promotions/${p.data.id}/confirm`, { cookie: owner.cookie })).status).toBe(204);
-
-    const profile = await api.call("GET", "/users/graduando", { cookie: owner.cookie });
-    expect(profile.data.promotions[0].confirmedBy).toBe(owner.id);
+    // Who came today: each student once, whatever the classes; other days stay out.
+    const today = new Date().toISOString().slice(0, 10);
+    await api.db.insert(s.studentAttendance).values([k.data.id, list.data[1].id].map((classId: string) => ({ classId, date: today, studentId: rui }))).onConflictDoNothing();
+    const here = await api.call("GET", `${base}/attendance/today?tz=UTC`, { cookie: owner.cookie });
+    expect(here.data.map((x: { name: string }) => x.name)).toEqual(mondayIsToday ? ["Ana Lima", "Rui Paz"] : ["Rui Paz"]);
+    expect(here.data.at(-1)).toEqual({ id: rui, name: "Rui Paz", belt: "white", stripes: 0 });
+    expect((await api.call("GET", `${base}/attendance/today?tz=UTC`, { cookie: outsider.cookie })).status).toBe(403);
   });
 });
 
 describe("account", () => {
   it("exports data and deletes everything", async () => {
     const a = await api.user("saindo");
-    const b = await api.user("ficando");
-    const s = await api.call("POST", "/sessions", { cookie: a.cookie, json: sessionBody({ visibility: "public" }) });
-    await api.call("POST", `/sessions/${s.data.id}/comments`, { cookie: a.cookie, json: { body: "meu" } });
+    // Training entries and comments from when the app was a shared diary are still the person's data.
+    const [logged] = await api.db.insert(s.sessions).values({ userId: a.id, kind: "gi", startedAt: new Date(), durationMin: 60, visibility: "private" }).returning();
+    await api.db.insert(s.comments).values({ sessionId: logged.id, userId: a.id, body: "meu" });
 
     const exp = await api.call("GET", "/me/export", { cookie: a.cookie });
     expect(exp.data.sessions).toHaveLength(1);
     expect(exp.data.comments).toHaveLength(1);
+    expect(exp.data.studentRecords).toEqual([]);
 
     expect((await api.call("DELETE", "/me", { cookie: a.cookie })).status).toBe(204);
-    expect((await api.call("GET", `/sessions/${s.data.id}`, { cookie: b.cookie })).status).toBe(404);
+    expect(await api.db.select().from(s.sessions).where(eq(s.sessions.userId, a.id))).toHaveLength(0);
+    expect(await api.db.select().from(s.comments).where(eq(s.comments.userId, a.id))).toHaveLength(0);
     expect((await api.call("GET", "/me", { cookie: a.cookie })).status).toBe(401);
   });
+});
 
-  it("changes the visibility of all past sessions", async () => {
-    const a = await api.user("privada");
-    await api.call("POST", "/sessions", { cookie: a.cookie, json: sessionBody({ visibility: "public" }) });
-    const res = await api.call("POST", "/me/sessions/visibility", { cookie: a.cookie, json: { visibility: "private" } });
-    expect(res.data.updated).toBe(1);
-    const feed = await api.call("GET", "/feed?scope=me", { cookie: a.cookie });
-    expect(feed.data.items[0].visibility).toBe("private");
-  });
+describe("account of someone on the staff", () => {
+  it("is deleted without taking the academy's records with it", async () => {
+    const owner = await api.user("dona_fica");
+    const a = await api.approvedAcademy(owner.cookie, { name: "Academia Fica", instagram: "fica" });
+    const coach = await coachOf(a.id, owner.cookie, "coach_sai");
+    const base = `/academies/${a.id}`;
+    const today = new Date().toISOString().slice(0, 10);
+    const weekday = ((new Date().getUTCDay() + 6) % 7) + 1;
 
-  it("returns stats for the current week", async () => {
-    const a = await api.user("estatistica", { weeklyGoal: 1 });
-    await api.call("POST", "/sessions", { cookie: a.cookie, json: sessionBody({ durationMin: 60, rpe: 5, kind: "nogi" }) });
-    const stats = await api.call("GET", "/me/stats?tz=Europe/Lisbon", { cookie: a.cookie });
-    expect(stats.data.totals).toEqual({ sessions: 1, minutes: 60, rounds: 6 });
-    expect(stats.data.thisWeek.sessions).toBe(1);
-    expect(stats.data.streakWeeks).toBe(1);
-    expect((await api.call("GET", "/me/stats?tz=Mars/Base", { cookie: a.cookie })).status).toBe(400);
+    // Everything here was recorded by the coach.
+    const ana = (await api.call("POST", `${base}/students`, { cookie: coach.cookie, json: { name: "Ana Lima", belt: "white", stripes: 0 } })).data.id;
+    const k = await api.call("POST", `${base}/classes`, { cookie: coach.cookie, json: { weekday, startTime: "00:00", durationMin: 60, title: "Gi", kind: "gi" } });
+    await api.call("PUT", `${base}/classes/${k.data.id}/attendance`, { cookie: coach.cookie, json: { date: today, studentIds: [ana], topic: "Guarda" } });
+    const e = await api.call("POST", `${base}/events`, { cookie: coach.cookie, json: { kind: "seminar", title: "Seminário", startsAt: new Date(Date.now() + 86_400_000).toISOString() } });
+    await api.call("PUT", `${base}/events/${e.data.id}/attendees/${ana}`, { cookie: coach.cookie, json: {} });
+
+    expect((await api.call("DELETE", "/me", { cookie: coach.cookie })).status).toBe(204);
+    const sheet = await api.call("GET", `${base}/classes/${k.data.id}/attendance?date=${today}&tz=UTC`, { cookie: owner.cookie });
+    expect(sheet.data).toMatchObject({ topic: "Guarda", students: [{ name: "Ana Lima", present: true }] });
+    expect((await api.call("GET", `${base}/events/${e.data.id}`, { cookie: owner.cookie })).data).toMatchObject({ title: "Seminário", going: 1 });
+    expect((await api.call("GET", `${base}/staff`, { cookie: owner.cookie })).data.map((m: { name: string }) => m.name)).toEqual(["dona_fica"]);
   });
 });
 

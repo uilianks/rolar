@@ -76,7 +76,6 @@ adminRoutes.get("/academies/:id", async (c) => {
     ? await db
         .select({
           ...requester,
-          sessions: sql<number>`(select count(*)::int from sessions x where x.user_id = ${s.user.id})`,
           academiesRegistered: sql<number>`(select count(*)::int from academies x where x.created_by = ${s.user.id})`,
         })
         .from(s.user)
@@ -312,8 +311,6 @@ adminRoutes.get("/users/:id", async (c) => {
       createdAt: s.user.createdAt,
       suspendedAt: s.user.suspendedAt,
       suspensionReason: s.user.suspensionReason,
-      sessions: sql<number>`(select count(*)::int from sessions x where x.user_id = ${id})`,
-      followers: sql<number>`(select count(*)::int from follows f where f.followee_id = ${id})`,
       reports: sql<number>`(select count(*)::int from reports r where r.target_type = 'user' and r.target_id = ${id})`,
     })
     .from(s.user)
@@ -399,7 +396,7 @@ adminRoutes.delete("/flags/:key", async (c) => {
 
 // ---------- Numbers ----------
 
-/** Headline counts and the last 8 weeks (Monday-based, UTC) of sign-ups and logged sessions. */
+/** Headline counts and the last 8 weeks (Monday-based, UTC) of sign-ups and presences marked on roll calls. */
 adminRoutes.get("/stats", async (c) => {
   const db = c.get("db");
   const days = (n: number) => sql.raw(`now() - interval '${n} days'`);
@@ -407,15 +404,14 @@ adminRoutes.get("/stats", async (c) => {
     (select count(*)::int from "user") as users,
     (select count(*)::int from "user" where created_at > ${days(7)}) as "users7d",
     (select count(*)::int from "user" where created_at > ${days(30)}) as "users30d",
-    (select count(distinct user_id)::int from sessions where started_at > ${days(7)}) as "active7d",
-    (select count(distinct user_id)::int from sessions where started_at > ${days(30)}) as "active30d",
-    (select count(*)::int from sessions where created_at > ${days(7)}) as "sessions7d",
-    (select count(*)::int from sessions where created_at > ${days(30)}) as "sessions30d",
     (select count(*)::int from academies where status = 'approved') as academies,
+    (select count(*)::int from students where active) as students,
+    (select count(*)::int from student_attendance where created_at > ${days(7)}) as "attendance7d",
+    (select count(*)::int from student_attendance where created_at > ${days(30)}) as "attendance30d",
     (select count(*)::int from "user" where suspended_at is not null) as suspended`);
-  const weeks = await db.execute<{ week: string; signups: number; sessions: number }>(sql`select to_char(w, 'YYYY-MM-DD') as week,
+  const weeks = await db.execute<{ week: string; signups: number; attendance: number }>(sql`select to_char(w, 'YYYY-MM-DD') as week,
       (select count(*)::int from "user" u where u.created_at >= w and u.created_at < w + interval '1 week') as signups,
-      (select count(*)::int from sessions x where x.created_at >= w and x.created_at < w + interval '1 week') as sessions
+      (select count(*)::int from student_attendance x where x.created_at >= w and x.created_at < w + interval '1 week') as attendance
     from generate_series(date_trunc('week', now()) - interval '7 weeks', date_trunc('week', now()), interval '1 week') as w`);
   return c.json({ ...totals.rows[0], weeks: weeks.rows });
 });

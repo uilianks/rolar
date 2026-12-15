@@ -7,17 +7,6 @@ export function duration(min: number) {
   return m ? `${h}h ${m}min` : `${h}h`;
 }
 
-/** "1,5h" (or "1.5h") below 10 hours, "198h" above. */
-export function hours(min: number) {
-  const h = min / 60;
-  return h < 10 ? `${new Intl.NumberFormat(msg().intl, { maximumFractionDigits: 1 }).format(h)}h` : `${Math.round(h)}h`;
-}
-
-/** "45 €" / "€45", cents only when there are any. */
-export function euros(cents: number) {
-  return new Intl.NumberFormat(msg().intl, { style: "currency", currency: "EUR", minimumFractionDigits: cents % 100 ? 2 : 0 }).format(cents / 100);
-}
-
 const formatters = new Map<string, Intl.DateTimeFormat>();
 /** Date formatter in the active language, cached per language and options. */
 export function dateFmt(options: Intl.DateTimeFormatOptions) {
@@ -42,15 +31,6 @@ export function whenLong(iso: string) {
   return dateFmt({ weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }).format(new Date(iso));
 }
 
-/** "agora", "5 min", "3 h", "2 dias". */
-export function ago(iso: string, now = new Date()) {
-  const s = (now.getTime() - new Date(iso).getTime()) / 1000;
-  if (s < 60) return msg().format.now;
-  if (s < 3600) return `${Math.floor(s / 60)} min`;
-  if (s < 86400) return `${Math.floor(s / 3600)} h`;
-  return msg().format.days(Math.floor(s / 86400));
-}
-
 function startOfDay(d: Date) {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 }
@@ -69,26 +49,62 @@ export function ymd(d: Date) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-/** ISO weekday (1 = Monday … 7 = Sunday) of a local date. */
-export function isoWeekday(d: Date) {
-  return ((d.getDay() + 6) % 7) + 1;
-}
-
-/** End time of a class: "19:00" + 90 min → "20:30". */
-export function endTime(start: string, durationMin: number) {
-  const [h, m] = start.split(":").map(Number);
-  const t = h * 60 + m + durationMin;
-  return `${String(Math.floor(t / 60) % 24).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`;
-}
-
-/** The latest date on or before `from` that falls on `weekday`. */
-export function lastWeekday(weekday: number, from = new Date()) {
-  const d = new Date(from);
-  d.setDate(d.getDate() - ((isoWeekday(d) - weekday + 7) % 7));
-  return d;
+/** Local time as HH:MM. */
+export function hhmm(d: Date) {
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
 /** "março de 2026" / "March 2026" for a "YYYY-MM". */
 export function monthYear(month: string) {
   return dateFmt({ month: "long", year: "numeric" }).format(new Date(`${month}-15T12:00:00`));
 }
+
+/** "dezembro" (or "dez") for a "YYYY-MM". */
+export function monthName(month: string, style: "long" | "short" = "long") {
+  return dateFmt({ month: style }).format(new Date(`${month}-15T12:00:00`)).replace(".", "");
+}
+
+/** "segunda-feira, 14 de dezembro" for a "YYYY-MM-DD". */
+export function dayLong(date: string) {
+  return dateFmt({ weekday: "long", day: "numeric", month: "long" }).format(new Date(`${date}T12:00:00`));
+}
+
+/** "há 3 dias" / "3 days ago" (or "ontem", "hoje") for a date or an instant in the past. */
+export function ago(iso: string, now = new Date()) {
+  const days = Math.round((startOfDay(now) - startOfDay(new Date(iso.length === 10 ? `${iso}T12:00:00` : iso))) / 86_400_000);
+  return new Intl.RelativeTimeFormat(msg().intl, { numeric: "auto" }).format(-days, "day");
+}
+
+/** "35,00 €" for an amount in cents. */
+export function money(cents: number) {
+  return new Intl.NumberFormat(msg().intl, { style: "currency", currency: "EUR" }).format(cents / 100);
+}
+
+/** Money without cents, for a headline number ("1 235 €"); `compact` shortens it further for a chart's scale ("2 mil €"). */
+export function moneyRound(cents: number, compact = false) {
+  return new Intl.NumberFormat(msg().intl, { style: "currency", currency: "EUR", maximumFractionDigits: 0, notation: compact ? "compact" : "standard" }).format(cents / 100);
+}
+
+/** "35", "35,5" or "35.50" as cents; null when it is not an amount. */
+export function toCents(text: string) {
+  const n = Number(text.trim().replace(",", "."));
+  return text.trim() && Number.isFinite(n) && n >= 0 ? Math.round(n * 100) : null;
+}
+
+/** Monday (1) to Sunday (7), as the timetable counts the days. */
+export function isoWeekday(d: Date) {
+  return d.getDay() || 7;
+}
+
+/** A "YYYY-MM-DD" moved by a number of days. */
+export function addDays(date: string, days: number) {
+  const d = new Date(`${date}T12:00:00`);
+  d.setDate(d.getDate() + days);
+  return ymd(d);
+}
+
+/** The latest date, today included, that fell on a weekday (1 = Monday): the class a coach most likely means. */
+export function lastWeekday(weekday: number, now = new Date()) {
+  return addDays(ymd(now), -((isoWeekday(now) - weekday + 7) % 7));
+}
+

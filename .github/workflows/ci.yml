@@ -21,6 +21,6 @@ jobs:
       - name: Migrations match the schema
         run: npx drizzle-kit check
       - name: Web build
-        run: npx expo export -p web
+        run: npm run build
       - name: Vercel bundle loads (ESM) and answers
         run: node scripts/vercel-output.mjs && node scripts/smoke-api.mjs

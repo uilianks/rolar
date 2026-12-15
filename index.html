@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="pt">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Rolar</title>
+    <meta name="description" content="Gestão de academias de jiu-jitsu: alunos, chamada, eventos e mensalidades. Grátis e open source." />
+    <meta name="theme-color" content="#f4f1ea" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#101114" media="(prefers-color-scheme: dark)" />
+    <link rel="icon" href="/favicon.png" />
+    <!-- Installable (PWA): opens in its own window. No service worker on purpose: the app needs the
+         network to save anyway, and a stale cache would pin people to an old version. -->
+    <link rel="manifest" href="/manifest.json" />
+    <link rel="apple-touch-icon" href="/icons/icon-180.png" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Rolar" />
+  </head>
+  <body>
+    <!-- The theme picked in settings, applied before the first paint (no flash of the other one). -->
+    <script>
+      try {
+        var theme = localStorage.getItem("theme");
+        if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+      } catch (e) {}
+    </script>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

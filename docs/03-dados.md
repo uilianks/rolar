@@ -1,5 +1,10 @@
 # 03 — Modelo de dados
 
+> **12/2026:** o app passou a ser só para gestores. Os alunos saíram de `academy_members` para as tabelas
+> `students`, `student_attendance`, `student_payments`, `student_promotions` e `event_students`
+> (migração `0017`). O que está abaixo descreve o modelo anterior, que continua no banco sem uso; o
+> modelo atual está em [05 — Gestores e fichas](05-desenvolvimento.md#gestores-e-fichas).
+
 Postgres no Neon, esquema em Drizzle (`server/db/schema.ts`, migrações em `server/db/migrations/`). As
 tabelas de login (`user`, `session`, `account`, `verification`, `rate_limit`) são do Better Auth;
 `profiles` estende `user` 1:1.
@@ -176,6 +181,9 @@ Exigida pelo RGPD e pelas lojas. Apagar a conta remove em cascata:
     até `academies.billing_due_day`, em atraso, isento, sem plano). **Só o dono** vê e mexe
     (`canManageBilling`), não os professores. Cada aluno vê só a própria situação. Lembrete no app: no
     máximo um por dia. CSV do mês com `;` e vírgula decimal para o Excel em Portugal;
+  - **Financeiro**, também só registro e só do dono: `academy_expenses` (descrição, categoria, valor,
+    data, fixo por mês até `ends_on`) e `students.left_on` (dia em que a ficha ficou inativa). O resumo
+    de 12 meses é calculado a cada pedido, nada fica guardado (ver [05](05-desenvolvimento.md#financeiro));
   - pagamentos, presenças, check-ins e inscrições em eventos entram na exportação de dados (RGPD).
 - **Foto de perfil**: a pessoa enquadra a foto (arrastar e zoom) e o app reduz para 256×256 JPEG
   (~5–20 KB) antes de enviar; a API confere o tipo pelos primeiros bytes (JPEG/PNG/WebP, até 150 KB). Em

@@ -18,6 +18,7 @@ import {
   ACADEMY_STATUSES,
   BELTS,
   EVENT_KINDS,
+  EXPENSE_CATEGORIES,
   PAYMENT_METHODS,
   REQUESTER_ROLES,
   RESULTS,
@@ -57,6 +58,13 @@ export const session = pgTable(
     ipAddress: text("ip_address"),
     userAgent: text("user_agent"),
     userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+    // Set while staff have handed this device to the students to take their own roll call
+    // (server/routes/kiosk.ts): the class and date it is for, the PIN that ends it (a keyed hash) and
+    // the wrong guesses so far. No reference to the class: nothing that is deleted may unlock the device.
+    kioskClassId: text("kiosk_class_id"),
+    kioskDate: text("kiosk_date"),
+    kioskPin: text("kiosk_pin"),
+    kioskFailures: integer("kiosk_failures").notNull().default(0),
   },
   (t) => [index("session_user_idx").on(t.userId)],
 );
@@ -116,6 +124,7 @@ export const resultEnum = pgEnum("competition_result", RESULTS);
 export const techniqueCategoryEnum = pgEnum("technique_category", TECHNIQUE_CATEGORIES);
 export const techniquePositionEnum = pgEnum("technique_position", TECHNIQUE_POSITIONS);
 export const paymentMethodEnum = pgEnum("payment_method", PAYMENT_METHODS);
+export const expenseCategoryEnum = pgEnum("expense_category", EXPENSE_CATEGORIES);
 
 export const profiles = pgTable(
   "profiles",
@@ -481,6 +490,109 @@ export const payments = pgTable(
     createdAt: createdAt(),
   },
   (t) => [index("payments_academy_user_idx").on(t.academyId, t.userId, t.coversFrom)],
+);
+
+// ---------- Students ----------
+// The app is for the people who run an academy. A student has no account: staff keep a record of them,
+// and roll calls, fees, graduations and events point to that record. The older tables above that point
+// to accounts (attendance, payments, promotions, event_attendees, checkins) are no longer written.
+
+export const students = pgTable(
+  "students",
+  {
+    id: id(),
+    academyId: text("academy_id").notNull().references(() => academies.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    belt: beltEnum("belt").notNull().default("white"),
+    stripes: integer("stripes").notNull().default(0),
+    birthDate: text("birth_date"), // YYYY-MM-DD
+    phone: text("phone"),
+    planId: text("plan_id").references(() => membershipPlans.id, { onDelete: "set null" }),
+    /** False once the student has left: off the roll call and the fees, history kept. */
+    active: boolean("active").notNull().default(true),
+    /** The day they left (YYYY-MM-DD), kept while `active` is false: how many students there were each month comes from it. */
+    leftOn: text("left_on"),
+    /** The account this record was converted from, for students who once signed in. Deleting that account deletes the record. */
+    userId: text("user_id").references(() => user.id, { onDelete: "cascade" }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("students_academy_idx").on(t.academyId, t.name), uniqueIndex("students_academy_user_idx").on(t.academyId, t.userId)],
+);
+
+export const studentAttendance = pgTable(
+  "student_attendance",
+  {
+    classId: text("class_id").notNull().references(() => academyClasses.id, { onDelete: "cascade" }),
+    date: text("date").notNull(), // YYYY-MM-DD
+    studentId: text("student_id").notNull().references(() => students.id, { onDelete: "cascade" }),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.classId, t.date, t.studentId] }), index("student_attendance_student_idx").on(t.studentId, t.date)],
+);
+
+/** Graduation history; the student's record carries the current belt. */
+export const studentPromotions = pgTable(
+  "student_promotions",
+  {
+    id: id(),
+    studentId: text("student_id").notNull().references(() => students.id, { onDelete: "cascade" }),
+    belt: beltEnum("belt").notNull(),
+    stripes: integer("stripes").notNull().default(0),
+    promotedOn: text("promoted_on").notNull(), // YYYY-MM-DD
+    createdAt: createdAt(),
+  },
+  (t) => [index("student_promotions_student_idx").on(t.studentId)],
+);
+
+export const eventStudents = pgTable(
+  "event_students",
+  {
+    eventId: text("event_id").notNull().references(() => academyEvents.id, { onDelete: "cascade" }),
+    studentId: text("student_id").notNull().references(() => students.id, { onDelete: "cascade" }),
+    category: text("category"),
+    result: resultEnum("result"),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.eventId, t.studentId] }), index("event_students_student_idx").on(t.studentId)],
+);
+
+/** Fees recorded by the owner (the app does not process payments). Covers `months` from `coversFrom`. */
+export const studentPayments = pgTable(
+  "student_payments",
+  {
+    id: id(),
+    academyId: text("academy_id").notNull().references(() => academies.id, { onDelete: "cascade" }),
+    studentId: text("student_id").notNull().references(() => students.id, { onDelete: "cascade" }),
+    planId: text("plan_id").references(() => membershipPlans.id, { onDelete: "set null" }),
+    amountCents: integer("amount_cents").notNull(),
+    method: paymentMethodEnum("method").notNull(),
+    paidOn: text("paid_on").notNull(), // YYYY-MM-DD
+    coversFrom: text("covers_from").notNull(), // YYYY-MM
+    months: integer("months").notNull().default(1),
+    note: text("note"),
+    recordedBy: text("recorded_by").references(() => user.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("student_payments_academy_student_idx").on(t.academyId, t.studentId, t.coversFrom)],
+);
+
+/** What the academy spent, as its owner records it (server/routes/finance.ts). Coaches never see it. */
+export const academyExpenses = pgTable(
+  "academy_expenses",
+  {
+    id: id(),
+    academyId: text("academy_id").notNull().references(() => academies.id, { onDelete: "cascade" }),
+    description: text("description").notNull(),
+    category: expenseCategoryEnum("category").notNull(),
+    amountCents: integer("amount_cents").notNull(),
+    spentOn: text("spent_on").notNull(), // YYYY-MM-DD
+    /** A fixed cost: counts every month from the one of spentOn until endsOn (YYYY-MM), or with no end. */
+    monthly: boolean("monthly").notNull().default(false),
+    endsOn: text("ends_on"),
+    recordedBy: text("recorded_by").references(() => user.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("academy_expenses_academy_idx").on(t.academyId, t.spentOn)],
 );
 
 export const notifications = pgTable(

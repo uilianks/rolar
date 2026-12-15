@@ -1,4 +1,3 @@
-import { expo } from "@better-auth/expo";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError } from "better-auth/api";
@@ -11,8 +10,8 @@ import * as schema from "./db/schema";
 import type { Env } from "./env";
 
 /**
- * Login is a 6-digit code sent by e-mail: the same flow works on web and Android without deep links
- * (a magic link would have to reopen the app and hand it the session cookie).
+ * Login is a 6-digit code sent by e-mail: it works the same in the browser and in the installed app
+ * (a magic link would open the browser, not the installed app).
  */
 export type LoginCodeSender = (email: string, code: string, locale: Locale) => Promise<void>;
 
@@ -66,6 +65,8 @@ export function createAuth(db: Db, env: Env, sendLoginCode: LoginCodeSender = de
       },
     },
     trustedOrigins: env.TRUSTED_ORIGINS,
+    // Read with every session, so the API knows without another query that a device is with the students (routes/kiosk.ts).
+    session: { additionalFields: { kioskClassId: { type: "string", required: false, input: false } } },
     // Suspended accounts (moderation) get no new session, whatever the login method.
     databaseHooks: {
       session: {
@@ -85,7 +86,6 @@ export function createAuth(db: Db, env: Env, sendLoginCode: LoginCodeSender = de
         ? { google: { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET } }
         : {},
     plugins: [
-      expo(),
       emailOTP({
         otpLength: 6,
         expiresIn: 600,

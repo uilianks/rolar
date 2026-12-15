@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
 
-import { sessionBody, testApi } from "./helpers";
+import { testApi } from "./helpers";
 
 let api: Awaited<ReturnType<typeof testApi>>;
 beforeAll(async () => {
@@ -13,7 +13,7 @@ const jpeg = `data:image/jpeg;base64,${Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 1
 
 it("stores a profile photo, serves it publicly and shows it next to the person", async () => {
   const ana = await api.user("ana_foto");
-  const bia = await api.user("bia_foto");
+  const avatarUrl = async () => (await api.call("GET", "/me", { cookie: ana.cookie })).data.profile.avatarUrl;
 
   const put = await api.call("PUT", "/me/avatar", { cookie: ana.cookie, json: { image: jpeg } });
   expect(put.status).toBe(200);
@@ -24,11 +24,7 @@ it("stores a profile photo, serves it publicly and shows it next to the person",
   expect(img.headers.get("content-type")).toBe("image/jpeg");
   expect(img.headers.get("cache-control")).toContain("immutable");
 
-  // Everywhere the person appears: profile, session cards.
-  expect((await api.call("GET", "/users/ana_foto", { cookie: bia.cookie })).data.avatarUrl).toBe(put.data.avatarUrl);
-  await api.call("POST", "/sessions", { cookie: ana.cookie, json: sessionBody({ visibility: "public" }) });
-  const feed = await api.call("GET", "/feed?scope=me", { cookie: ana.cookie });
-  expect(feed.data.items[0].author.avatarUrl).toBe(put.data.avatarUrl);
+  expect(await avatarUrl()).toBe(put.data.avatarUrl);
 
   // A new photo gets a new URL (caches never show the old one); removing it goes back to initials.
   await new Promise((r) => setTimeout(r, 5));
@@ -37,7 +33,7 @@ it("stores a profile photo, serves it publicly and shows it next to the person",
   expect((await api.call("GET", "/me/export", { cookie: ana.cookie })).data.avatar.mime).toBe("image/jpeg");
   expect((await api.call("DELETE", "/me/avatar", { cookie: ana.cookie })).status).toBe(204);
   expect((await api.call("GET", `/avatars/${ana.id}`)).status).toBe(404);
-  expect((await api.call("GET", "/users/ana_foto", { cookie: bia.cookie })).data.avatarUrl).toBeNull();
+  expect(await avatarUrl()).toBeNull();
 });
 
 it("rejects files that are not images, oversized ones, and minors", async () => {

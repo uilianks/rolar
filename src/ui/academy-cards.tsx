@@ -1,203 +1,180 @@
-// Cards of the academy page that each own one feature: notice board, events, medals, missing students, own fee.
-import { useQueryClient } from "@tanstack/react-query";
-import { router } from "expo-router";
-import CalendarDays from "lucide-react-native/icons/calendar-days";
-import Pin from "lucide-react-native/icons/pin";
-import Plus from "lucide-react-native/icons/plus";
-import Trash from "lucide-react-native/icons/trash";
-import Trophy from "lucide-react-native/icons/trophy";
-import { useState } from "react";
-import { View } from "react-native";
+// The cards on an academy's page, each with its own data: what is coming up, who came most, the
+// medals. Also the rows the other academy screens reuse.
+import { ChevronRight } from "lucide-react";
+import type { ReactNode } from "react";
+import { Link, useNavigate } from "react-router";
 
-import { api } from "@/lib/api";
-import { confirm } from "@/lib/confirm";
-import { ago, euros, monthYear, whenLong } from "@/lib/format";
+import { useEvents, useMedals, useMyAcademies, useRanking, type Academy, type AcademyClass, type AcademyEvent } from "@/lib/academy";
+import { dateFmt, duration } from "@/lib/format";
 import { useT } from "@/lib/i18n";
-import { useAnnouncements, useEvents, useInactive, useMedals, useMyBilling } from "@/lib/queries";
+import type { BillingStatus } from "@/shared/domain";
 
-import { Avatar, Badge, Belt, Button, Card, CardHead, Col, ErrorText, Input, ListRow, Row, Txt } from "./kit";
-import { space, useTheme } from "./theme";
+import { Chips, Loaded } from "./kit";
 
-const half = { flexGrow: 1, flexBasis: 320 } as const;
-
-/** Members-only notices; staff post (optionally pinned) and everyone is notified. */
-export function NoticeBoard({ academyId, staff }: { academyId: string; staff: boolean }) {
-  const { c } = useTheme();
+/** Which academy is on screen, for someone who runs more than one: each has its own pages. */
+export function AcademySwitch({ current, to }: { current: string; to: (slug: string) => string }) {
   const t = useT();
-  const qc = useQueryClient();
-  const list = useAnnouncements(academyId, true);
-  const [body, setBody] = useState("");
-  const [error, setError] = useState<unknown>(null);
-  const [busy, setBusy] = useState(false);
+  const navigate = useNavigate();
+  const mine = useMyAcademies();
+  if (mine.length < 2) return null;
+  return <Chips label={t.nav.academy} hideLabel value={current} options={mine.map((m) => ({ value: m.academy.slug, label: m.academy.name }))} onChange={(slug) => void navigate(to(slug))} />;
+}
 
-  async function run(fn: () => Promise<unknown>) {
-    setError(null);
-    setBusy(true);
-    try {
-      await fn();
-      await qc.invalidateQueries({ queryKey: ["academy", academyId, "announcements"] });
-    } catch (e) {
-      setError(e);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  if (!staff && !list.data?.length) return null;
+/** Where the academy is, and its links. */
+export function Location({ a }: { a: Academy }) {
+  const t = useT();
+  const place = [a.address, a.city].filter(Boolean).join(", ");
   return (
-    <Card pad={false}>
-      <CardHead title={t.academyCards.board} />
-      {staff ? (
-        <Col style={{ padding: space.lg, gap: space.sm }}>
-          <Input value={body} onChangeText={setBody} multiline placeholder={t.academyCards.boardPlaceholder} />
-          <ErrorText error={error} />
-          <Row gap={space.sm} wrap>
-            <Button size="sm" kind="primary" title={t.academyCards.publish} loading={busy} disabled={body.trim().length < 2} onPress={() => run(async () => { await api(`/academies/${academyId}/announcements`, { method: "POST", json: { body } }); setBody(""); })} />
-            <Button size="sm" icon={Pin} title={t.academyCards.publishPinned} disabled={busy || body.trim().length < 2} onPress={() => run(async () => { await api(`/academies/${academyId}/announcements`, { method: "POST", json: { body, pinned: true } }); setBody(""); })} />
-          </Row>
-          <Txt v="tiny" muted>{t.academyCards.everyoneNotified}</Txt>
-        </Col>
-      ) : null}
-      {(list.data ?? []).map((n) => (
-        <ListRow key={n.id}>
-          <Avatar uri={n.author?.avatarUrl} name={n.author?.name ?? "?"} size={28} />
-          <View style={{ flex: 1, gap: 2 }}>
-            <Txt>{n.body}</Txt>
-            <Txt v="tiny" muted>
-              {[n.pinned ? t.academyCards.pinned : null, n.author?.name, ago(n.createdAt)].filter(Boolean).join(" · ")}
-            </Txt>
-          </View>
-          {staff ? (
-            <Row gap={2}>
-              <Button size="sm" kind="ghost" icon={Pin} accessibilityLabel={n.pinned ? t.academyCards.unpin : t.academyCards.pin} onPress={() => run(() => api(`/academies/${academyId}/announcements/${n.id}`, { method: "PATCH", json: { pinned: !n.pinned } }))} />
-              <Button
-                size="sm"
-                kind="ghost"
-                icon={Trash}
-                accessibilityLabel={t.academyCards.deleteNotice}
-                onPress={async () => {
-                  if (await confirm(t.academyCards.deleteNoticeTitle, t.academyCards.deleteNoticeText, t.academyCards.deleteAction)) void run(() => api(`/academies/${academyId}/announcements/${n.id}`, { method: "DELETE" }));
-                }}
-              />
-            </Row>
-          ) : null}
-        </ListRow>
-      ))}
-      {staff && list.data?.length === 0 ? (
-        <View style={{ padding: space.lg, paddingTop: 0 }}>
-          <Txt v="small" color={c.mutedFg}>{t.academyCards.noNotices}</Txt>
-        </View>
-      ) : null}
-    </Card>
+    <section className="card" aria-labelledby="place-title">
+      <h2 id="place-title">{t.academy.location}</h2>
+      {place ? <p>{place}</p> : null}
+      <p className="between" style={{ justifyContent: "flex-start", flexWrap: "wrap" }}>
+        {place ? (
+          <a className="link" href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${a.name}, ${place}`)}`} target="_blank" rel="noreferrer">
+            {t.academy.openMap}
+          </a>
+        ) : null}
+        {a.website ? (
+          <a className="link" href={a.website} target="_blank" rel="noreferrer">
+            {t.newAcademy.website}
+          </a>
+        ) : null}
+        {a.instagram ? (
+          <a className="link" href={`https://instagram.com/${a.instagram}`} target="_blank" rel="noreferrer">
+            @{a.instagram}
+          </a>
+        ) : null}
+      </p>
+    </section>
   );
 }
 
-/** Next events and competitions, with the calendar one tap away. */
-export function UpcomingEvents({ academyId, staff }: { academyId: string; staff: boolean }) {
-  const { c } = useTheme();
+/** One class of the timetable: a link when `to` is given (the roll call), otherwise just the line. */
+export function ClassRow({ c, to, note, off, children }: { c: AcademyClass; to?: string; note?: string | null; off?: boolean; children?: ReactNode }) {
+  const t = useT();
+  const className = `row row-class${off ? " is-off" : ""}`;
+  const body = (
+    <>
+      <b>{c.startTime}</b>
+      <span className="row-body">
+        <span className="row-title">{c.title}</span>
+        <span className="row-meta">{[t.sessionKind[c.kind], duration(c.durationMin), note].filter(Boolean).join(" · ")}</span>
+      </span>
+      {children ?? (to ? <small className="badge">{t.academy.rollCall}</small> : <span />)}
+    </>
+  );
+  return (
+    <li>
+      {to ? (
+        <Link to={to} className={className}>
+          {body}
+        </Link>
+      ) : (
+        <div className={className}>{body}</div>
+      )}
+    </li>
+  );
+}
+
+export function EventRow({ event: e, base }: { event: AcademyEvent; base: string }) {
+  const t = useT();
+  const day = new Date(e.startsAt);
+  return (
+    <li>
+      <Link to={`${base}/eventos/${e.id}`} className="row">
+        <span className="row-date">
+          <b>{day.getDate()}</b>
+          <span>{dateFmt({ month: "short" }).format(day).replace(".", "")}</span>
+        </span>
+        <span className="row-body">
+          <span className="row-title">{e.title}</span>
+          <span className="row-meta">{[t.eventKind[e.kind], e.kind === "competition" ? t.academyCards.competing(e.going) : t.academyCards.going(e.going)].join(" · ")}</span>
+        </span>
+        <ChevronRight aria-hidden />
+      </Link>
+    </li>
+  );
+}
+
+export function StatusBadge({ status }: { status: BillingStatus }) {
+  const t = useT();
+  return <small className={`badge${status === "late" ? " badge-alert" : status === "paid" || status === "exempt" ? " badge-ok" : ""}`}>{t.billingStatus[status]}</small>;
+}
+
+export function UpcomingEvents({ academyId, base }: { academyId: string; base: string }) {
   const t = useT();
   const events = useEvents(academyId);
   return (
-    <Card pad={false} style={half}>
-      <CardHead
-        title={t.academyCards.upcoming}
-        right={
-          <Row gap={4}>
-            <Button size="sm" kind="ghost" icon={CalendarDays} title={t.academyCards.calendar} onPress={() => router.push(`/academia/${academyId}/calendario`)} />
-            {staff ? <Button size="sm" kind="ghost" icon={Plus} accessibilityLabel={t.academyCards.newEvent} onPress={() => router.push(`/academia/${academyId}/evento/novo`)} /> : null}
-          </Row>
+    <section className="card" aria-labelledby="events-title">
+      <div className="between">
+        <h2 id="events-title">{t.academyCards.upcoming}</h2>
+        <Link to={`${base}/calendario`} className="link">
+          {t.academyCards.calendar}
+        </Link>
+      </div>
+      <Loaded query={events}>
+        {(list) =>
+          list.length ? (
+            <ul className="rows">
+              {list.slice(0, 4).map((e) => (
+                <EventRow key={e.id} event={e} base={base} />
+              ))}
+            </ul>
+          ) : (
+            <p className="muted">{t.academyCards.noEvents}</p>
+          )
         }
-      />
-      {(events.data ?? []).slice(0, 5).map((e) => (
-        <ListRow key={e.id} onPress={() => router.push(`/academia/${academyId}/evento/${e.id}`)}>
-          {e.kind === "competition" ? <Trophy size={18} color={c.accent} /> : <CalendarDays size={18} color={c.fg} />}
-          <View style={{ flex: 1, gap: 2 }}>
-            <Txt bold>{e.title}</Txt>
-            <Txt v="tiny" muted>{[t.eventKind[e.kind], whenLong(e.startsAt), e.kind === "competition" ? t.academyCards.competing(e.going) : t.academyCards.going(e.going)].join(" · ")}</Txt>
-          </View>
-          {e.isGoing ? <Badge tone="success">{t.academyCards.imGoing}</Badge> : null}
-        </ListRow>
-      ))}
-      {events.data?.length === 0 ? (
-        <View style={{ padding: space.lg }}>
-          <Txt v="small" muted>{staff ? t.academyCards.noEventsStaff : t.academyCards.noEvents}</Txt>
-        </View>
-      ) : null}
-    </Card>
+      </Loaded>
+    </section>
   );
 }
 
-/** The academy's medal table for the year. Hidden until someone medals. */
-export function MedalTable({ academyId }: { academyId: string }) {
+/** Who was marked present most often this month, as bars sized with CSS. */
+export function MonthRanking({ academyId, base }: { academyId: string; base: string }) {
   const t = useT();
-  const medals = useMedals(academyId);
-  const m = medals.data;
-  if (!m?.athletes.length) return null;
+  const ranking = useRanking(academyId);
   return (
-    <Card pad={false} style={half}>
-      <CardHead title={t.academyCards.medals(m.year)} right={<Txt bold>🥇 {m.total.gold}  🥈 {m.total.silver}  🥉 {m.total.bronze}</Txt>} />
-      {m.athletes.slice(0, 8).map((x) => (
-        <ListRow key={x.id} onPress={() => router.push(`/u/${x.username}`)}>
-          <Avatar uri={x.avatarUrl} name={x.name} size={28} />
-          <Txt bold style={{ flex: 1 }}>{x.name}</Txt>
-          <Txt>
-            {x.gold ? `🥇${x.gold} ` : ""}
-            {x.silver ? `🥈${x.silver} ` : ""}
-            {x.bronze ? `🥉${x.bronze}` : ""}
-          </Txt>
-        </ListRow>
-      ))}
-    </Card>
+    <section className="card" aria-labelledby="ranking-title">
+      <h2 id="ranking-title">{t.academy.topMonth}</h2>
+      <Loaded query={ranking}>
+        {(rows) => {
+          const top = Math.max(1, ...rows.map((r) => r.classes));
+          return rows.length ? (
+            <ol className="ranking">
+              {rows.slice(0, 8).map((r, i) => (
+                <li key={r.id}>
+                  <Link to={`${base}/alunos/${r.id}`}>
+                    {i + 1}. {r.name}
+                  </Link>
+                  <b>{r.classes}</b>
+                  <i style={{ width: `${(r.classes / top) * 100}%` }} />
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <p className="muted">{t.academy.rankingEmpty}</p>
+          );
+        }}
+      </Loaded>
+    </section>
   );
 }
 
-/** Staff: students who have not been seen for two weeks, oldest absence first. */
-export function MissingStudents({ academyId }: { academyId: string }) {
+export function MedalCount({ academyId }: { academyId: string }) {
   const t = useT();
-  const inactive = useInactive(academyId, true);
-  const list = inactive.data?.members ?? [];
-  if (!list.length) return null;
+  const medals = useMedals(academyId).data;
+  if (!medals || medals.total.gold + medals.total.silver + medals.total.bronze === 0) return null;
   return (
-    <Card pad={false} style={half}>
-      <CardHead title={t.academyCards.missing} right={<Badge tone="accent">{t.academyCards.missingBadge(list.length, inactive.data!.days)}</Badge>} />
-      {list.slice(0, 8).map((m) => (
-        <ListRow key={m.id} onPress={() => router.push(`/u/${m.username}`)}>
-          <Avatar uri={m.avatarUrl} name={m.name} size={28} />
-          <View style={{ flex: 1 }}>
-            <Txt bold>{m.name}</Txt>
-            <Txt v="tiny" muted>{m.lastSeen ? t.academyCards.lastSeen(ago(`${m.lastSeen}T12:00:00`)) : t.academyCards.neverSeen}</Txt>
-          </View>
-          <Belt belt={m.belt} stripes={m.stripes} />
-        </ListRow>
-      ))}
-      <View style={{ padding: space.md }}>
-        <Txt v="tiny" muted>{t.academyCards.missingHint}</Txt>
-      </View>
-    </Card>
-  );
-}
-
-/** The member's own fee status; only shown when the owner put them on a plan. */
-export function MyFee({ academyId }: { academyId: string }) {
-  const { c } = useTheme();
-  const t = useT();
-  const fee = useMyBilling(academyId, true).data;
-  if (!fee?.plan) return null;
-  const tone = fee.status === "late" ? c.accent : fee.status === "paid" ? c.success : c.fg;
-  return (
-    <Card style={{ gap: 4 }}>
-      <Row style={{ justifyContent: "space-between" }} wrap>
-        <Txt bold>{t.academyCards.fee(fee.plan.name)}</Txt>
-        <Txt bold color={tone}>
-          {t.billingStatus[fee.status]}
-          {fee.status === "late" ? ` · ${t.academyCards.months(fee.lateMonths)}` : ""}
-        </Txt>
-      </Row>
-      <Txt v="small" muted>
-        {fee.plan.priceCents ? `${euros(fee.plan.priceCents)} · ${t.academyCards.dueDay(fee.billingDueDay)}` : t.billingStatus.exempt}
-        {fee.paidThrough ? ` · ${t.academyCards.paidThrough(monthYear(fee.paidThrough))}` : ""}
-      </Txt>
-      {fee.status === "late" || fee.status === "due" ? <Txt v="small" muted>{t.academyCards.payAtDesk}</Txt> : null}
-    </Card>
+    <section className="card" aria-labelledby="medals-title">
+      <h2 id="medals-title">{t.academyCards.medals(medals.year)}</h2>
+      <div className="tiles">
+        {(["gold", "silver", "bronze"] as const).map((medal) => (
+          <div key={medal} className="tile">
+            <span className="num">{medals.total[medal]}</span>
+            <span className="eyebrow">{t.result[medal]}</span>
+          </div>
+        ))}
+      </div>
+    </section>
   );
 }

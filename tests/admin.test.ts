@@ -1,6 +1,8 @@
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { sessionBody, testApi } from "./helpers";
+import * as s from "../server/db/schema";
+import { testApi } from "./helpers";
 
 let api: Awaited<ReturnType<typeof testApi>>;
 let adminCookie: string;
@@ -36,7 +38,9 @@ describe("reports", () => {
     const owner = await api.user("dono_treino");
     const r1 = await api.user("denuncia_1");
     const r2 = await api.user("denuncia_2");
-    const session = await api.call("POST", "/sessions", { cookie: owner.cookie, json: sessionBody({ visibility: "public", notes: "spam spam" }) });
+    // A training entry from when the app was a shared diary: reports on those are still judged here.
+    const [row] = await api.db.insert(s.sessions).values({ userId: owner.id, kind: "gi", startedAt: new Date(), durationMin: 60, visibility: "public", notes: "spam spam" }).returning();
+    const session = { data: row };
     for (const r of [r1, r2]) {
       await api.call("POST", "/reports", { cookie: r.cookie, json: { targetType: "session", targetId: session.data.id, reason: "spam" } });
     }
@@ -53,7 +57,7 @@ describe("reports", () => {
 
     const res = await asAdmin("POST", "/admin/reports/resolve", { targetType: "session", targetId: session.data.id, action: "remove" });
     expect(res.status).toBe(204);
-    expect((await api.call("GET", `/sessions/${session.data.id}`, { cookie: owner.cookie })).status).toBe(404);
+    expect(await api.db.select().from(s.sessions).where(eq(s.sessions.id, session.data.id))).toHaveLength(0);
     expect((await asAdmin("GET", "/me")).data.admin.openReports).toBe(0);
     // Deciding twice is refused.
     expect((await asAdmin("POST", "/admin/reports/resolve", { targetType: "session", targetId: session.data.id, action: "dismiss" })).status).toBe(409);
@@ -73,34 +77,27 @@ describe("reports", () => {
     await api.call("POST", "/reports", { cookie: r.cookie, json: { targetType: "user", targetId: owner.id, reason: "foto imprópria" } });
     expect((await asAdmin("POST", "/admin/reports/resolve", { targetType: "user", targetId: owner.id, action: "remove_avatar" })).status).toBe(204);
     expect((await api.call("GET", `/avatars/${owner.id}`)).status).toBe(404);
-    expect((await api.call("GET", "/users/foto_feia", { cookie: r.cookie })).data.avatarUrl).toBeNull();
+    expect((await api.call("GET", "/me", { cookie: owner.cookie })).data.profile.avatarUrl).toBeNull();
   });
 });
 
 describe("suspension", () => {
-  it("signs the account out, blocks login and hides it until lifted", async () => {
+  it("signs the account out and blocks login until lifted", async () => {
     const bad = await api.user("suspenso");
-    const other = await api.user("vizinho");
-    expect((await api.call("POST", "/sessions", { cookie: bad.cookie, json: sessionBody({ visibility: "public" }) })).status).toBe(201);
-    expect((await api.call("GET", "/users?q=suspenso", { cookie: other.cookie })).data).toHaveLength(1);
 
     expect((await asAdmin("POST", `/admin/users/${bad.id}/suspend`, { reason: "x" })).status).toBe(400);
     expect((await asAdmin("POST", `/admin/users/${bad.id}/suspend`, { reason: "Assédio a outros alunos" })).status).toBe(204);
 
     expect((await api.call("GET", "/me", { cookie: bad.cookie })).status).toBe(401);
     await expect(api.signIn("suspenso@example.com")).rejects.toThrow(/no session cookie \(status 403.*"code":"ACCOUNT_SUSPENDED".*"message":"Assédio/);
-    expect((await api.call("GET", "/users?q=suspenso", { cookie: other.cookie })).data).toHaveLength(0);
-    expect((await api.call("GET", "/users/suspenso", { cookie: other.cookie })).status).toBe(404);
-    expect((await api.call("GET", "/users/suspenso/sessions", { cookie: other.cookie })).data.items).toHaveLength(0);
 
     const detail = await asAdmin("GET", `/admin/users/${bad.id}`);
-    expect(detail.data).toMatchObject({ suspensionReason: "Assédio a outros alunos", sessions: 1, profile: { username: "suspenso", minor: false } });
+    expect(detail.data).toMatchObject({ suspensionReason: "Assédio a outros alunos", profile: { username: "suspenso", minor: false } });
     expect((await asAdmin("GET", "/admin/users?q=suspenso")).data[0].suspendedAt).not.toBeNull();
 
     expect((await asAdmin("DELETE", `/admin/users/${bad.id}/suspend`)).status).toBe(204);
     const cookie = await api.signIn("suspenso@example.com");
     expect((await api.call("GET", "/me", { cookie })).status).toBe(200);
-    expect((await api.call("GET", "/users/suspenso", { cookie: other.cookie })).status).toBe(200);
   });
 
   it("never suspends an admin", async () => {
@@ -129,8 +126,8 @@ describe("academy edits", () => {
 
     expect((await asAdmin("POST", `/admin/academies/${a.id}/owner`, { username: "ninguem_aqui" })).status).toBe(404);
     expect((await asAdmin("POST", `/admin/academies/${a.id}/owner`, { username: "dono_novo" })).status).toBe(204);
-    const members = await api.call("GET", `/academies/${a.id}/members`, { cookie: next.cookie });
-    const role = (u: string) => members.data.find((m: any) => m.username === u)?.role;
+    const staff = await api.call("GET", `/academies/${a.id}/staff`, { cookie: next.cookie });
+    const role = (u: string) => staff.data.find((m: any) => m.name === u)?.role;
     expect(role("dono_novo")).toBe("owner");
     expect(role("dono_antigo")).toBe("coach");
     expect((await asAdmin("GET", `/admin/academies/${a.id}`)).data.owner.username).toBe("dono_novo");
@@ -166,7 +163,8 @@ describe("stats", () => {
     expect(res.status).toBe(200);
     expect(res.data.users).toBeGreaterThan(5);
     expect(res.data.users7d).toBe(res.data.users);
-    expect(res.data.sessions7d).toBeGreaterThanOrEqual(1);
+    expect(res.data).toMatchObject({ academies: 1, students: 0, attendance7d: 0 });
+    expect(res.data.weeks.at(-1)).toMatchObject({ attendance: 0 });
     expect(res.data.weeks).toHaveLength(8);
     expect(res.data.weeks.at(-1).signups).toBe(res.data.users);
   });

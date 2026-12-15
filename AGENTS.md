@@ -1,51 +1,15 @@
 # Rolar — notas do projeto
 
-- Docs em português em `docs/` (comece por `05-desenvolvimento.md`); wireframes aprovados em `design/`.
+- Docs em português em `docs/` (comece por `05-desenvolvimento.md`).
+- Só web (PWA instalável): Vite + React em `src/`, API Hono em `server/`, na mesma origem (`/api`). Não há app nativo.
+- Dev: `npm run dev:api` (API em `:8799`, banco PGlite, o código de login sai no log) e `npm run dev` (Vite em `:5173`, com proxy de `/api`).
 - Rode `npm run typecheck`, `npm run lint` e `npm test` antes de considerar algo pronto.
+- Formatação: linhas longas, como o Prettier com `--print-width 230`. Não há config do Prettier no repo: `prettier --write` sem essa opção requebra o arquivo inteiro em 80 colunas.
+- Telas em `src/pages/`, uma por rota, registradas em `src/app.tsx`. Componentes em `src/ui/` (veja `kit.tsx` antes de criar outro). Chamadas à API e tipos em `src/lib/queries.ts` (conta) e `src/lib/academy.ts` (academia). Estilo em `src/app.css`: CSS puro com tokens, sem biblioteca de UI.
+- O uso previsto é um tablet na academia: toda tela tem de ficar boa em tablet em pé e deitado, além do celular. Páginas se arrumam pelo espaço de `.main` (`@container main`, `.split`, `<Page wide>`), nunca por `@media` de largura; veja "Como as telas são feitas" em `docs/05-desenvolvimento.md`. O tablet fica aberto de um dia para o outro: a data de hoje numa tela vem de `useToday()` (`src/lib/today.ts`), não de `new Date()` no render.
+- O app é só para quem gere a academia: têm conta o responsável (`owner`) e os professores (`coach`). Alunos são fichas (`students`) que a equipe cadastra; não têm conta. Não há diário nem feed. A única coisa que um aluno faz no app é confirmar o próprio nome na chamada, num aparelho que a equipe libera com PIN (`/chamada`, `server/routes/kiosk.ts`); enquanto liberado, a sessão desse aparelho só acessa `/kiosk` (trava em `server/app.ts`, regra em `server/policies.ts`). Veja "Chamada pelos alunos" em `docs/05-desenvolvimento.md`.
+- Mensalidades e apagar ficha são só do responsável; o resto da gestão é da equipe toda. As tabelas do app antigo (treinos, social, técnicas) continuam no banco e no schema, sem rotas: não as apague nem escreva nelas.
 - Regras de acesso ficam só em `server/policies.ts`; toda rota nova que lê conteúdo de usuário passa por elas, com teste.
 - Validação compartilhada em `src/shared/domain.ts` (zod), usada pelo app e pela API; as mensagens dos schemas são chaves de `validation`.
 - Textos da interface (app e API) ficam em `src/shared/i18n/`: `pt.ts` é a fonte e `en.ts` tem o mesmo formato (o typecheck acusa chave faltando). Nada de texto solto em componente: `useT()` nos componentes, `msg()` fora deles, `fail(status, "chave")` na API.
-- Mudou `server/db/schema.ts`? `npm run db:generate` e commite a migração.
-- Ícones: importe um por arquivo (`lucide-react-native/icons/<nome>`), nunca do pacote raiz.
-
-This is an Expo/React Native mobile application. Prioritize mobile-first patterns, performance, and cross-platform compatibility.
-
-## Expo has changed — do not trust your training data
-
-Expo ships breaking changes every SDK release. APIs you remember are likely renamed, moved, or removed. Before writing any code that touches an Expo, EAS, or React Native API:
-
-1. Read the major version of the `expo` package in `package.json`.
-2. Fetch the matching versioned docs: `https://docs.expo.dev/versions/v<major>.0.0/`
-3. For anything else, fetch https://docs.expo.dev/llms.txt — an index of all Expo docs with corrections to common LLM misconceptions. Follow its links to the specific page you need; never answer from memory.
-
-## Commands
-
-Use `bunx` instead of `npx` if the project uses bun (`bun.lock` present).
-
-```bash
-npx expo install <package>  # ALWAYS use instead of npm/yarn/pnpm/bun add — resolves SDK-compatible versions
-npx expo start              # start the dev server
-npx expo lint               # lint
-npx tsc --noEmit            # typecheck
-npx expo-doctor             # diagnose dependency and config issues
-npx expo install --fix      # fix incompatible package versions
-```
-
-Run lint and typecheck before declaring any task done.
-
-## Navigation & Routing
-
-- Use **Expo Router** for all navigation. Routes live in `src/app/` — every file there is a screen, `_layout.tsx` files define navigators. Keep non-route code (components, hooks, utils) outside `src/app/`.
-- Import `Link`, `router`, and `useLocalSearchParams` from `expo-router`.
-- Docs: https://docs.expo.dev/router/introduction.md
-
-## Building with EAS
-
-Use EAS to build, sign, and submit the app in the cloud (`eas build`, `eas submit`) and to ship over-the-air updates (`eas update`) — no local Xcode or Android Studio required. Run EAS CLI as `bunx eas-cli <command>` in Bun projects, or `npx eas-cli@latest <command>` otherwise; substitute that for bare `eas` in docs examples.
-Docs: https://docs.expo.dev/eas/index.md
-
-## Rules
-
-- If `ios/` and `android/` directories do not exist, they are generated (Continuous Native Generation). Never create or edit them by hand — configure native behavior in `app.json` and config plugins.
-- Expo Go only includes its bundled native modules. After adding a library with native code, the app needs a development build: `npx expo run:ios|android` locally, or `eas build --profile development`.
-- Prefer recommended Expo modules over third-party libraries, and check your available skills before adding dependencies. Docs: https://docs.expo.dev/versions/latest/index.md
+- Mudou `server/db/schema.ts`? `npm run db:generate` e commite a migração. O banco de produção é o mesmo do app anterior: migrações só acrescentam.

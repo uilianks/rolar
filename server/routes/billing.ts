@@ -6,20 +6,19 @@ import { addMonths, type BillingStatus, paymentInput, planInput } from "../../sr
 import type { Db } from "../db/client";
 import * as s from "../db/schema";
 import { type AppEnv, body, fail, t, viewer } from "../http";
-import { notify } from "../notify";
-import { membership } from "../policies";
-import { requireMember, requireBillingManager } from "./academies";
+import { requireOwner } from "./academies";
+import { findStudent } from "./students";
 
 /**
- * Membership fees, as records kept by the owner: plans, who is on which plan, payments received and
- * who is late. The app never charges anyone. Only the owner sees other people's billing.
+ * Membership fees, as records kept by the owner: plans, which student is on which plan, payments received
+ * and who is late. The app never charges anyone. Coaches do not see any of it.
  */
 export const billingRoutes = new Hono<AppEnv>();
 
 type Plan = { id: string; name: string; priceCents: number; periodMonths: number };
 
 /**
- * Where a member stands this month. Months are "YYYY-MM"; a month is covered by any payment whose range
+ * Where a student stands this month. Months are "YYYY-MM"; a month is covered by any payment whose range
  * includes it. Unpaid months before this one are late; this month becomes late after the due day.
  */
 export function billingStatus(plan: Plan | null, payments: { coversFrom: string; months: number }[], today: string, dueDay: number) {
@@ -42,41 +41,41 @@ async function plansOf(db: Db, academyId: string) {
   return db.select(planColumns).from(s.membershipPlans).where(and(eq(s.membershipPlans.academyId, academyId), isNull(s.membershipPlans.archivedAt))).orderBy(asc(s.membershipPlans.priceCents));
 }
 
-async function paymentsOf(db: Db, academyId: string, userId?: string) {
+async function paymentsOf(db: Db, academyId: string, studentId?: string) {
   return db
     .select({
-      id: s.payments.id,
-      userId: s.payments.userId,
-      planId: s.payments.planId,
-      amountCents: s.payments.amountCents,
-      method: s.payments.method,
-      paidOn: s.payments.paidOn,
-      coversFrom: s.payments.coversFrom,
-      months: s.payments.months,
-      note: s.payments.note,
-      createdAt: s.payments.createdAt,
+      id: s.studentPayments.id,
+      studentId: s.studentPayments.studentId,
+      planId: s.studentPayments.planId,
+      amountCents: s.studentPayments.amountCents,
+      method: s.studentPayments.method,
+      paidOn: s.studentPayments.paidOn,
+      coversFrom: s.studentPayments.coversFrom,
+      months: s.studentPayments.months,
+      note: s.studentPayments.note,
+      createdAt: s.studentPayments.createdAt,
     })
-    .from(s.payments)
-    .where(and(eq(s.payments.academyId, academyId), userId ? eq(s.payments.userId, userId) : undefined))
-    .orderBy(desc(s.payments.paidOn), desc(s.payments.createdAt));
+    .from(s.studentPayments)
+    .where(and(eq(s.studentPayments.academyId, academyId), studentId ? eq(s.studentPayments.studentId, studentId) : undefined))
+    .orderBy(desc(s.studentPayments.paidOn), desc(s.studentPayments.createdAt));
 }
 
 const today = () => new Date().toISOString().slice(0, 10);
 
 billingRoutes.get("/academies/:id/plans", async (c) => {
-  const { a } = await requireBillingManager(c, c.req.param("id"));
+  const { a } = await requireOwner(c, c.req.param("id"));
   return c.json(await plansOf(c.get("db"), a.id));
 });
 
 billingRoutes.post("/academies/:id/plans", async (c) => {
-  const { a } = await requireBillingManager(c, c.req.param("id"));
+  const { a } = await requireOwner(c, c.req.param("id"));
   const input = await body(c, planInput);
   const [p] = await c.get("db").insert(s.membershipPlans).values({ ...input, academyId: a.id }).returning(planColumns);
   return c.json(p, 201);
 });
 
 billingRoutes.put("/academies/:id/plans/:planId", async (c) => {
-  const { a } = await requireBillingManager(c, c.req.param("id"));
+  const { a } = await requireOwner(c, c.req.param("id"));
   const input = await body(c, planInput);
   const [p] = await c
     .get("db")
@@ -88,160 +87,110 @@ billingRoutes.put("/academies/:id/plans/:planId", async (c) => {
   return c.json(p);
 });
 
-/** Archived so past payments keep their plan; members on it go back to "no plan". */
+/** Archived so past payments keep their plan; students on it go back to "no plan". */
 billingRoutes.delete("/academies/:id/plans/:planId", async (c) => {
-  const { a } = await requireBillingManager(c, c.req.param("id"));
+  const { a } = await requireOwner(c, c.req.param("id"));
   const db = c.get("db");
   const planId = c.req.param("planId");
   await db.update(s.membershipPlans).set({ archivedAt: new Date() }).where(and(eq(s.membershipPlans.id, planId), eq(s.membershipPlans.academyId, a.id)));
-  await db.update(s.academyMembers).set({ planId: null }).where(and(eq(s.academyMembers.academyId, a.id), eq(s.academyMembers.planId, planId)));
+  await db.update(s.students).set({ planId: null }).where(and(eq(s.students.academyId, a.id), eq(s.students.planId, planId)));
   return c.body(null, 204);
 });
 
 billingRoutes.patch("/academies/:id/billing/settings", async (c) => {
-  const { a } = await requireBillingManager(c, c.req.param("id"));
+  const { a } = await requireOwner(c, c.req.param("id"));
   const { billingDueDay } = await body(c, z.object({ billingDueDay: z.number().int().min(1).max(28) }));
   await c.get("db").update(s.academies).set({ billingDueDay }).where(eq(s.academies.id, a.id));
   return c.json({ billingDueDay });
 });
 
-/** Every active member with plan and status; the owner's overview. */
+/** Every active student with plan and status; the owner's overview. */
 billingRoutes.get("/academies/:id/billing", async (c) => {
-  const { a } = await requireBillingManager(c, c.req.param("id"));
+  const { a } = await requireOwner(c, c.req.param("id"));
   const db = c.get("db");
   const [{ billingDueDay }] = await db.select({ billingDueDay: s.academies.billingDueDay }).from(s.academies).where(eq(s.academies.id, a.id));
   const plans = await plansOf(db, a.id);
-  const members = await db
-    .select({
-      id: s.profiles.userId,
-      name: s.profiles.name,
-      username: s.profiles.username,
-      avatarUrl: s.profiles.avatarUrl,
-      belt: s.profiles.belt,
-      stripes: s.profiles.stripes,
-      role: s.academyMembers.role,
-      planId: s.academyMembers.planId,
-    })
-    .from(s.academyMembers)
-    .innerJoin(s.profiles, eq(s.profiles.userId, s.academyMembers.userId))
-    .where(and(eq(s.academyMembers.academyId, a.id), eq(s.academyMembers.status, "active")))
-    .orderBy(asc(s.profiles.name));
+  const students = await db
+    .select({ id: s.students.id, name: s.students.name, belt: s.students.belt, stripes: s.students.stripes, phone: s.students.phone, planId: s.students.planId })
+    .from(s.students)
+    .where(and(eq(s.students.academyId, a.id), eq(s.students.active, true)))
+    .orderBy(asc(s.students.name));
   const payments = await paymentsOf(db, a.id);
   const day = today();
   return c.json({
     billingDueDay,
     plans,
-    members: members.map((m) => {
-      const plan = plans.find((p) => p.id === m.planId) ?? null;
-      const own = payments.filter((p) => p.userId === m.id);
-      return { ...m, plan, lastPayment: own[0] ?? null, ...billingStatus(plan, own, day, billingDueDay) };
+    students: students.map((st) => {
+      const plan = plans.find((p) => p.id === st.planId) ?? null;
+      const own = payments.filter((p) => p.studentId === st.id);
+      return { ...st, plan, lastPayment: own[0] ?? null, ...billingStatus(plan, own, day, billingDueDay) };
     }),
   });
 });
 
-/** The member's own fee status (shown on the academy page). */
-billingRoutes.get("/academies/:id/billing/me", async (c) => {
-  const userId = viewer(c);
-  const { a, m } = await requireMember(c, c.req.param("id"));
-  const db = c.get("db");
-  const [row] = await db
-    .select({ planId: s.academyMembers.planId, billingDueDay: s.academies.billingDueDay })
-    .from(s.academyMembers)
-    .innerJoin(s.academies, eq(s.academies.id, s.academyMembers.academyId))
-    .where(and(eq(s.academyMembers.academyId, a.id), eq(s.academyMembers.userId, m.userId)));
-  const [plan] = row.planId ? await db.select(planColumns).from(s.membershipPlans).where(eq(s.membershipPlans.id, row.planId)) : [];
-  const payments = await paymentsOf(db, a.id, userId);
-  return c.json({ plan: plan ?? null, billingDueDay: row.billingDueDay, payments, ...billingStatus(plan ?? null, payments, today(), row.billingDueDay) });
-});
-
-billingRoutes.patch("/academies/:id/members/:userId/plan", async (c) => {
-  const { a } = await requireBillingManager(c, c.req.param("id"));
+billingRoutes.patch("/academies/:id/students/:studentId/plan", async (c) => {
+  const { a } = await requireOwner(c, c.req.param("id"));
   const db = c.get("db");
   const { planId } = await body(c, z.object({ planId: z.string().nullable() }));
   if (planId && !(await plansOf(db, a.id)).some((p) => p.id === planId)) fail(400, "invalidPlan");
-  const target = await membership(db, a.id, c.req.param("userId"));
-  if (target?.status !== "active") fail(404, "memberNotFound");
-  await db.update(s.academyMembers).set({ planId }).where(and(eq(s.academyMembers.academyId, a.id), eq(s.academyMembers.userId, target.userId)));
+  const st = await findStudent(c, a.id, c.req.param("studentId"));
+  await db.update(s.students).set({ planId }).where(eq(s.students.id, st.id));
   return c.body(null, 204);
 });
 
-billingRoutes.get("/academies/:id/members/:userId/payments", async (c) => {
-  const { a } = await requireBillingManager(c, c.req.param("id"));
-  return c.json(await paymentsOf(c.get("db"), a.id, c.req.param("userId")));
+billingRoutes.get("/academies/:id/students/:studentId/payments", async (c) => {
+  const { a } = await requireOwner(c, c.req.param("id"));
+  const st = await findStudent(c, a.id, c.req.param("studentId"));
+  return c.json(await paymentsOf(c.get("db"), a.id, st.id));
 });
 
+/** Records a payment received, under the plan the student is on now. */
 billingRoutes.post("/academies/:id/payments", async (c) => {
   const ownerId = viewer(c);
-  const { a } = await requireBillingManager(c, c.req.param("id"));
+  const { a } = await requireOwner(c, c.req.param("id"));
   const db = c.get("db");
   const input = await body(c, paymentInput);
-  const target = await membership(db, a.id, input.userId);
-  if (target?.status !== "active") fail(400, "activeMembersOnly");
-  const [row] = await db
-    .select({ planId: s.academyMembers.planId })
-    .from(s.academyMembers)
-    .where(and(eq(s.academyMembers.academyId, a.id), eq(s.academyMembers.userId, input.userId)));
+  const st = await findStudent(c, a.id, input.studentId);
+  const [{ planId }] = await db.select({ planId: s.students.planId }).from(s.students).where(eq(s.students.id, st.id));
   const [p] = await db
-    .insert(s.payments)
-    .values({ ...input, academyId: a.id, planId: row.planId, recordedBy: ownerId })
-    .returning({ id: s.payments.id });
+    .insert(s.studentPayments)
+    .values({ ...input, academyId: a.id, planId, recordedBy: ownerId })
+    .returning({ id: s.studentPayments.id });
   return c.json(p, 201);
 });
 
 /** Undo a payment recorded by mistake. */
 billingRoutes.delete("/academies/:id/payments/:paymentId", async (c) => {
-  const { a } = await requireBillingManager(c, c.req.param("id"));
-  await c.get("db").delete(s.payments).where(and(eq(s.payments.id, c.req.param("paymentId")), eq(s.payments.academyId, a.id)));
-  return c.body(null, 204);
-});
-
-/** In-app reminder to a member; at most one a day per member so it never turns into spam. */
-billingRoutes.post("/academies/:id/members/:userId/remind", async (c) => {
-  const ownerId = viewer(c);
-  const { a } = await requireBillingManager(c, c.req.param("id"));
-  const db = c.get("db");
-  const target = await membership(db, a.id, c.req.param("userId"));
-  if (target?.status !== "active") fail(404, "memberNotFound");
-  const [recent] = await db
-    .select({ id: s.notifications.id })
-    .from(s.notifications)
-    .where(
-      and(
-        eq(s.notifications.userId, target.userId),
-        eq(s.notifications.type, "payment_reminder"),
-        eq(s.notifications.targetId, a.id),
-        gte(s.notifications.createdAt, new Date(Date.now() - 86_400_000)),
-      ),
-    );
-  if (recent) fail(409, "reminderSentRecently");
-  await notify(db, "payment_reminder", ownerId, [target.userId], a.id);
+  const { a } = await requireOwner(c, c.req.param("id"));
+  await c.get("db").delete(s.studentPayments).where(and(eq(s.studentPayments.id, c.req.param("paymentId")), eq(s.studentPayments.academyId, a.id)));
   return c.body(null, 204);
 });
 
 /** Payments received in a month (by payment date), for the accountant. */
 billingRoutes.get("/academies/:id/payments.csv", async (c) => {
-  const { a } = await requireBillingManager(c, c.req.param("id"));
+  const { a } = await requireOwner(c, c.req.param("id"));
   const month = z.string().regex(/^\d{4}-\d{2}$/).catch(today().slice(0, 7)).parse(c.req.query("month"));
   const rows = await c
     .get("db")
     .select({
-      paidOn: s.payments.paidOn,
-      name: s.profiles.name,
+      paidOn: s.studentPayments.paidOn,
+      name: s.students.name,
       plan: s.membershipPlans.name,
-      coversFrom: s.payments.coversFrom,
-      months: s.payments.months,
-      amountCents: s.payments.amountCents,
-      method: s.payments.method,
-      note: s.payments.note,
+      coversFrom: s.studentPayments.coversFrom,
+      months: s.studentPayments.months,
+      amountCents: s.studentPayments.amountCents,
+      method: s.studentPayments.method,
+      note: s.studentPayments.note,
     })
-    .from(s.payments)
-    .innerJoin(s.profiles, eq(s.profiles.userId, s.payments.userId))
-    .leftJoin(s.membershipPlans, eq(s.membershipPlans.id, s.payments.planId))
-    .where(and(eq(s.payments.academyId, a.id), gte(s.payments.paidOn, `${month}-01`), lte(s.payments.paidOn, `${month}-31`)))
-    .orderBy(asc(s.payments.paidOn), asc(s.profiles.name));
+    .from(s.studentPayments)
+    .innerJoin(s.students, eq(s.students.id, s.studentPayments.studentId))
+    .leftJoin(s.membershipPlans, eq(s.membershipPlans.id, s.studentPayments.planId))
+    .where(and(eq(s.studentPayments.academyId, a.id), gte(s.studentPayments.paidOn, `${month}-01`), lte(s.studentPayments.paidOn, `${month}-31`)))
+    .orderBy(asc(s.studentPayments.paidOn), asc(s.students.name));
   const cell = (v: string | number | null) => {
-    const t = String(v ?? "");
-    return /[";\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+    // A leading apostrophe makes a spreadsheet show text that starts like a formula instead of running it.
+    const t = String(v ?? "").replace(/^[=+\-@\t\r]/, "'$&");
+    return /[";\r\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
   };
   // Semicolons and decimal commas: what Excel expects in Portugal, whatever the language.
   const m = t(c);
@@ -249,7 +198,8 @@ billingRoutes.get("/academies/:id/payments.csv", async (c) => {
     m.paymentsCsv.header,
     ...rows.map((r) => [r.paidOn, r.name, r.plan, r.coversFrom, r.months, (r.amountCents / 100).toFixed(2).replace(".", ","), m.paymentMethod[r.method], r.note]),
   ].map((l) => l.map(cell).join(";"));
-  return c.body(`﻿${lines.join("\r\n")}\r\n`, 200, {
+  // The byte-order mark makes Excel read the file as UTF-8.
+  return c.body(`\uFEFF${lines.join("\r\n")}\r\n`, 200, {
     "Content-Type": "text/csv; charset=utf-8",
     "Content-Disposition": `attachment; filename="${m.paymentsCsv.filename(month)}"`,
   });

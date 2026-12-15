@@ -21,9 +21,9 @@ it("picks the first supported language of Accept-Language, English otherwise", (
 
 it("answers API errors, validation included, in the request's language", async () => {
   const { cookie } = await api.user("idioma");
-  const missing = (lang: string) => api.request("/sessions/nope", { method: "GET", headers: { Cookie: cookie, "Accept-Language": lang } });
-  expect(await (await missing("pt-PT")).json()).toEqual({ error: pt.errors.sessionNotFound });
-  expect(await (await missing("en")).json()).toEqual({ error: en.errors.sessionNotFound });
+  const missing = (lang: string) => api.request("/academies/nope", { method: "GET", headers: { Cookie: cookie, "Accept-Language": lang } });
+  expect(await (await missing("pt-PT")).json()).toEqual({ error: pt.errors.academyNotFound });
+  expect(await (await missing("en")).json()).toEqual({ error: en.errors.academyNotFound });
 
   const badAcademy = (lang: string) =>
     api.request("/academies", { method: "POST", headers: { Cookie: cookie, "Content-Type": "application/json", "Accept-Language": lang }, body: JSON.stringify({ name: "X" }) });

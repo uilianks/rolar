@@ -120,6 +120,27 @@
       "when": 1792203982763,
       "tag": "0016_seen_achievements",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797339346997,
+      "tag": "0017_students",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1797344867938,
+      "tag": "0018_kiosk",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797348071536,
+      "tag": "0019_finance",
+      "breakpoints": true
     }
   ]
 }

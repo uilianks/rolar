@@ -1,7 +1,7 @@
 import { loadEnv } from "../server/env";
 import { buildApp } from "../server/main";
 
-const ORIGIN = "http://localhost:8081";
+const ORIGIN = "http://localhost:5173";
 
 /** API backed by an in-memory PGlite; login codes are captured instead of e-mailed. */
 export async function testApi(overrides: Record<string, string> = {}) {
@@ -74,10 +74,6 @@ export async function testApi(overrides: Record<string, string> = {}) {
   const request = (path: string, init: RequestInit) => app.request(`http://localhost:8799/api${path}`, init);
 
   return { call, request, signIn, user, approvedAcademy, db: handle.db, close: () => handle.close() };
-}
-
-export function sessionBody(extra: Record<string, unknown> = {}) {
-  return { kind: "gi", startedAt: new Date().toISOString(), durationMin: 90, rounds: 6, rpe: 7, ...extra };
 }
 
 export function academyBody(extra: Record<string, unknown> = {}) {

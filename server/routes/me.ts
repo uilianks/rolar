@@ -1,16 +1,17 @@
-import { and, eq, gte, or, sql } from "drizzle-orm";
+import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 
-import { z } from "zod";
 
-import { AVATAR_MAX_BYTES, avatarInput, profileInput, profilePatch, VISIBILITIES } from "../../src/shared/domain";
+import { AVATAR_MAX_BYTES, avatarInput, profileInput, profilePatch } from "../../src/shared/domain";
 import type { Db } from "../db/client";
 import * as s from "../db/schema";
 import { type AppEnv, body, fail, isUniqueViolation, viewer } from "../http";
 import { readAvatar, removeAvatar, saveAvatar } from "../avatars";
-import { canHaveAvatar, effectiveVisibility } from "../policies";
-import { ACHIEVEMENTS, achievements, challengeStreak, weeklyChallenges } from "../achievements";
-import { computeStats, isValidTimeZone, localDate, monthlyTrend, weekOf, weekReport } from "../stats";
+import { NOTIFICATION_TYPES } from "../notify";
+import { canHaveAvatar } from "../policies";
+
+// The database keeps notices of kinds the app no longer has (social, student notices): neither listed nor counted.
+const shown = inArray(s.notifications.type, [...NOTIFICATION_TYPES]);
 
 export const me = new Hono<AppEnv>();
 
@@ -40,7 +41,9 @@ me.get("/", async (c) => {
     })
     .from(s.academyMembers)
     .innerJoin(s.academies, eq(s.academies.id, s.academyMembers.academyId))
-    .where(eq(s.academyMembers.userId, userId));
+    // Staff only: a "student" row is from when students had accounts.
+    .where(and(eq(s.academyMembers.userId, userId), inArray(s.academyMembers.role, ["owner", "coach"])))
+    .orderBy(s.academyMembers.createdAt);
   const flags = await db
     .select({ key: s.featureFlags.key })
     .from(s.featureFlags)
@@ -48,7 +51,7 @@ me.get("/", async (c) => {
   const [{ unread }] = await db
     .select({ unread: sql<number>`count(*)::int` })
     .from(s.notifications)
-    .where(and(eq(s.notifications.userId, userId), sql`${s.notifications.readAt} is null`));
+    .where(and(eq(s.notifications.userId, userId), shown, sql`${s.notifications.readAt} is null`));
   return c.json({
     user: { id: u.id, email: u.email, name: u.name, image: u.image },
     profile: profile ?? null,
@@ -79,7 +82,10 @@ me.patch("/profile", async (c) => {
   const input = await body(c, profilePatch);
   const db = c.get("db");
   try {
-    const [profile] = await db.update(s.profiles).set(input).where(eq(s.profiles.userId, userId)).returning();
+    // An empty change is not an error: answer with the profile as it is.
+    const [profile] = Object.keys(input).length
+      ? await db.update(s.profiles).set(input).where(eq(s.profiles.userId, userId)).returning()
+      : await db.select().from(s.profiles).where(eq(s.profiles.userId, userId));
     if (!profile) fail(404, "completeSignup");
     return c.json(profile);
   } catch (e) {
@@ -115,134 +121,6 @@ me.delete("/avatar", async (c) => {
   return c.body(null, 204);
 });
 
-/** Applies one visibility to every past session (the "edit past privacy" setting). */
-me.post("/sessions/visibility", async (c) => {
-  const userId = viewer(c);
-  const { visibility } = await body(c, z.object({ visibility: z.enum(VISIBILITIES) }));
-  const db = c.get("db");
-  const [p] = await db.select({ birthYear: s.profiles.birthYear }).from(s.profiles).where(eq(s.profiles.userId, userId));
-  if (!p) fail(404, "completeSignup");
-  const result = await db
-    .update(s.sessions)
-    .set({ visibility: effectiveVisibility(visibility, p.birthYear) })
-    .where(eq(s.sessions.userId, userId))
-    .returning({ id: s.sessions.id });
-  return c.json({ updated: result.length });
-});
-
-/** The columns the statistics read, for the user's sessions since `from` (all of them when null). */
-function statRows(db: Db, userId: string, from: Date | null) {
-  return db
-    .select({
-      startedAt: s.sessions.startedAt,
-      durationMin: s.sessions.durationMin,
-      rounds: s.sessions.rounds,
-      rpe: s.sessions.rpe,
-      kind: s.sessions.kind,
-      submissions: s.sessions.submissions,
-      taps: s.sessions.taps,
-      techniques: s.sessions.techniques,
-    })
-    .from(s.sessions)
-    .where(and(eq(s.sessions.userId, userId), from ? gte(s.sessions.startedAt, from) : undefined));
-}
-
-function timeZone(c: { req: { query: (k: string) => string | undefined } }) {
-  const tz = c.req.query("tz") ?? "UTC";
-  if (!isValidTimeZone(tz)) fail(400, "invalidTimeZone");
-  return tz;
-}
-
-/** Weekly report: `week` is any date of the week (YYYY-MM-DD); the current week by default. */
-me.get("/week", async (c) => {
-  const userId = viewer(c);
-  const db = c.get("db");
-  const tz = timeZone(c);
-  const now = new Date();
-  const asked = c.req.query("week");
-  if (asked !== undefined && (!/^\d{4}-\d{2}-\d{2}$/.test(asked) || Number.isNaN(Date.parse(`${asked}T00:00:00Z`)))) fail(400, "invalidWeek");
-  const current = weekOf(localDate(now, tz));
-  // Future weeks have nothing to report: clamp them to the current one.
-  const week = asked && weekOf(asked) < current ? weekOf(asked) : current;
-  const [profile] = await db.select({ weeklyGoal: s.profiles.weeklyGoal }).from(s.profiles).where(eq(s.profiles.userId, userId));
-  // The streak looks back as far as it goes, so this reads all sessions (a few columns each).
-  const rows = await statRows(db, userId, null);
-  return c.json(weekReport(rows, { tz, now, week, weeklyGoal: profile?.weeklyGoal ?? 0 }));
-});
-
-/**
- * Every achievement with its progress and when it was reached; `isNew` marks the ones reached but not
- * congratulated yet. The first time, everything already reached counts as seen (no pop-up flood).
- */
-me.get("/achievements", async (c) => {
-  const userId = viewer(c);
-  const db = c.get("db");
-  const tz = timeZone(c);
-  const [[profile], rows, known] = await Promise.all([
-    db.select({ weeklyGoal: s.profiles.weeklyGoal, seen: s.profiles.seenAchievements }).from(s.profiles).where(eq(s.profiles.userId, userId)),
-    statRows(db, userId, null),
-    db.select({ at: s.knownTechniques.createdAt }).from(s.knownTechniques).where(eq(s.knownTechniques.userId, userId)),
-  ]);
-  const list = achievements(rows, { tz, weeklyGoal: profile?.weeklyGoal ?? 0, knownDates: known.map((k) => k.at) });
-  let seen = profile?.seen;
-  if (profile && !seen) {
-    seen = list.filter((a) => a.achievedAt).map((a) => a.id);
-    await db.update(s.profiles).set({ seenAchievements: seen }).where(eq(s.profiles.userId, userId));
-  }
-  return c.json(list.map((a) => ({ ...a, isNew: !!a.achievedAt && !!seen && !seen.includes(a.id) })));
-});
-
-/** The pop-up was shown: these achievements are not new any more. */
-me.post("/achievements/seen", async (c) => {
-  const { ids } = await body(c, z.object({ ids: z.array(z.string().max(40)).max(ACHIEVEMENTS.length) }));
-  const valid = ids.filter((id) => ACHIEVEMENTS.some((a) => a.id === id));
-  const db = c.get("db");
-  const userId = viewer(c);
-  if (valid.length) {
-    const [p] = await db.select({ seen: s.profiles.seenAchievements }).from(s.profiles).where(eq(s.profiles.userId, userId));
-    const seen = [...new Set([...(p?.seen ?? []), ...valid])];
-    await db.update(s.profiles).set({ seenAchievements: seen }).where(eq(s.profiles.userId, userId));
-  }
-  return c.body(null, 204);
-});
-
-/** This week's three challenges and the streak of weeks with all of them done. */
-me.get("/challenges", async (c) => {
-  const tz = timeZone(c);
-  const rows = await statRows(c.get("db"), viewer(c), null);
-  const week = weekOf(localDate(new Date(), tz));
-  const firstWeek = rows.reduce<string | null>((first, r) => {
-    const w = weekOf(localDate(r.startedAt, tz));
-    return !first || w < first ? w : first;
-  }, null);
-  return c.json({ week, challenges: weeklyChallenges(rows, { tz, week }), streakWeeks: challengeStreak(rows, { tz, week, firstWeek }) });
-});
-
-/** Month by month over the last 12 months: sessions, minutes, submissions and taps. */
-me.get("/trends", async (c) => {
-  const tz = timeZone(c);
-  const now = new Date();
-  const rows = await statRows(c.get("db"), viewer(c), new Date(now.getTime() - 400 * 86_400_000));
-  return c.json({ months: monthlyTrend(rows, { tz, now, months: 12 }) });
-});
-
-me.get("/stats", async (c) => {
-  const userId = viewer(c);
-  const db = c.get("db");
-  const tz = timeZone(c);
-  const range = c.req.query("range") ?? "year";
-  const now = new Date();
-  // Weekly views need ~8 weeks; the heatmap needs 26; "year"/"month" totals need their own window.
-  const from =
-    range === "all" ? null : new Date(now.getTime() - (range === "month" ? 31 : 366) * 86_400_000);
-  const [profile] = await db.select({ weeklyGoal: s.profiles.weeklyGoal }).from(s.profiles).where(eq(s.profiles.userId, userId));
-  const rows = await statRows(db, userId, from ? new Date(Math.min(from.getTime(), now.getTime() - 190 * 86_400_000)) : null);
-  const inRange = from ? rows.filter((r) => r.startedAt >= from) : rows;
-  const all = computeStats(rows, { tz, now, weeklyGoal: profile?.weeklyGoal ?? 0 });
-  const ranged = computeStats(inRange, { tz, now, weeklyGoal: profile?.weeklyGoal ?? 0 });
-  return c.json({ ...all, totals: ranged.totals, byKind: ranged.byKind, submissions: ranged.submissions, taps: ranged.taps, range });
-});
-
 me.get("/notifications", async (c) => {
   const userId = viewer(c);
   const db = c.get("db");
@@ -257,7 +135,7 @@ me.get("/notifications", async (c) => {
     })
     .from(s.notifications)
     .leftJoin(s.profiles, eq(s.profiles.userId, s.notifications.actorId))
-    .where(eq(s.notifications.userId, userId))
+    .where(and(eq(s.notifications.userId, userId), shown))
     .orderBy(sql`${s.notifications.createdAt} desc`)
     .limit(50);
   return c.json(rows.map((n) => ({ ...n, actor: n.actor?.id ? n.actor : null })));
@@ -294,6 +172,8 @@ me.get("/export", async (c) => {
     checkins: await db.select().from(s.checkins).where(eq(s.checkins.userId, userId)),
     events: await db.select().from(s.eventAttendees).where(eq(s.eventAttendees.userId, userId)),
     payments: await db.select().from(s.payments).where(eq(s.payments.userId, userId)),
+    // Academy records made from this account when students stopped signing in.
+    studentRecords: await db.select().from(s.students).where(eq(s.students.userId, userId)),
     techniques: await db.select().from(s.techniques).where(eq(s.techniques.authorId, userId)),
     knownTechniques: await db.select().from(s.knownTechniques).where(eq(s.knownTechniques.userId, userId)),
     techniqueNotes: await db.select().from(s.techniqueNotes).where(eq(s.techniqueNotes.userId, userId)),

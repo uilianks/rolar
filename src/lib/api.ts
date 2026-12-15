@@ -1,34 +1,30 @@
-// Typed-enough fetch wrapper for the Rolar API. The web sends cookies itself; Android attaches the
-// session cookie that the Better Auth Expo plugin keeps in SecureStore.
-import { Platform } from "react-native";
-
-import { API_URL, authClient } from "./auth-client";
+// Fetch wrapper for the Rolar API. Same origin, so the browser sends the session cookie itself.
 import { currentLocale, msg } from "./i18n";
 
 export class ApiError extends Error {
   constructor(
     public status: number,
     message: string,
+    /** Better Auth's error code on login routes (INVALID_OTP, ACCOUNT_SUSPENDED…). */
+    public code?: string,
   ) {
     super(message);
   }
 }
 
 export async function api<T = unknown>(path: string, init: { method?: string; json?: unknown } = {}): Promise<T> {
-  const headers: Record<string, string> = { "Accept-Language": currentLocale() };
-  if (init.json !== undefined) headers["Content-Type"] = "application/json";
-  if (Platform.OS !== "web") {
-    const cookie = authClient.getCookie();
-    if (cookie) headers.Cookie = await cookie;
-  }
-  const res = await fetch(`${API_URL}/api${path}`, {
-    method: init.method ?? "GET",
-    headers,
-    body: init.json !== undefined ? JSON.stringify(init.json) : undefined,
-    credentials: Platform.OS === "web" ? "include" : "omit",
+  const res = await fetch(`/api${path}`, {
+    method: init.method ?? (init.json === undefined ? "GET" : "POST"),
+    headers: { "Accept-Language": currentLocale(), ...(init.json === undefined ? {} : { "Content-Type": "application/json" }) },
+    body: init.json === undefined ? undefined : JSON.stringify(init.json),
   });
   if (res.status === 204) return undefined as T;
   const data = await res.json().catch(() => null);
-  if (!res.ok) throw new ApiError(res.status, data?.error ?? msg().common.error(res.status));
+  if (!res.ok) throw new ApiError(res.status, data?.error ?? data?.message ?? msg().common.error(res.status), data?.code);
   return data as T;
+}
+
+/** What to show for a failed request: the API's own message, or "check your connection" when it never answered. */
+export function errorText(e: unknown) {
+  return e instanceof ApiError ? e.message : msg().app.offline;
 }

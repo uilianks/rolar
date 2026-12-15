@@ -21,6 +21,7 @@ export type Belt = (typeof BELTS)[number];
 export const SESSION_KINDS = ["gi", "nogi", "open_mat", "drill", "private", "competition", "teaching"] as const;
 export type SessionKind = (typeof SESSION_KINDS)[number];
 
+/** Stored on every session (database enum); the diary is private for now, so nothing reads it. */
 export const VISIBILITIES = ["public", "followers", "private"] as const;
 export type Visibility = (typeof VISIBILITIES)[number];
 
@@ -52,9 +53,6 @@ export const usernameSchema = z
   .toLowerCase()
   .regex(/^[a-z0-9_.]{3,30}$/, v("username"));
 
-/** Sessions per week a goal can ask for; 0 means no goal. */
-export const WEEKLY_GOAL_MAX = 14;
-
 export const profileInput = z.object({
   username: usernameSchema,
   name: z.string().trim().min(1).max(80),
@@ -64,11 +62,6 @@ export const profileInput = z.object({
     .refine((y) => y >= 1900 && ageInYear(y, currentYear()) >= MIN_AGE, v("minAge")),
   belt: z.enum(BELTS),
   stripes: z.number().int().min(0).max(6),
-  startedAt: z.string().regex(/^\d{4}-\d{2}$/).nullable().optional(),
-  weeklyGoal: z.number().int().min(0).max(WEEKLY_GOAL_MAX).default(3),
-  defaultVisibility: z.enum(VISIBILITIES).default("followers"),
-  searchable: z.boolean().default(true),
-  showInRanking: z.boolean().default(true),
 });
 export type ProfileInput = z.infer<typeof profileInput>;
 
@@ -83,45 +76,8 @@ export const avatarInput = z.object({
 
 export const profilePatch = profileInput.omit({ birthYear: true }).partial();
 
-/** A finish in a session's log: its name and how many times it happened (got it, or got caught: a tap). */
-export const finishCount = z.object({ name: z.string().trim().min(1).max(60), count: z.number().int().min(1).max(50) });
-export type FinishCount = z.infer<typeof finishCount>;
-const finishList = z
-  .array(finishCount)
-  .max(20)
-  .refine((l) => new Set(l.map((f) => f.name.toLowerCase())).size === l.length, v("duplicateFinish"))
-  .default([]);
-
-export const sessionInput = z.object({
-  kind: z.enum(SESSION_KINDS),
-  startedAt: z.iso.datetime({ offset: true }),
-  durationMin: z.number().int().min(1).max(24 * 60),
-  rounds: z.number().int().min(0).max(100).default(0),
-  rpe: z.number().int().min(1).max(10),
-  title: z.string().trim().max(120).optional(),
-  notes: z.string().trim().max(5000).optional(),
-  techniques: z.array(z.string().trim().min(1).max(60)).max(20).default([]),
-  submissions: finishList,
-  taps: finishList,
-  academyId: z.string().nullable().optional(),
-  visibility: z.enum(VISIBILITIES).optional(),
-  source: z.enum(["manual", "timer"]).default("manual"),
-});
-export type SessionInput = z.infer<typeof sessionInput>;
-
-/** Editing a session: only the fields sent change (no defaults filling in rounds or techniques). */
-export const sessionPatch = sessionInput
-  .omit({ source: true })
-  .extend({
-    rounds: sessionInput.shape.rounds.unwrap(),
-    techniques: sessionInput.shape.techniques.unwrap(),
-    submissions: finishList.unwrap(),
-    taps: finishList.unwrap(),
-  })
-  .partial();
-export type SessionPatch = z.infer<typeof sessionPatch>;
-
-export const commentInput = z.object({ body: z.string().trim().min(1).max(2000) });
+/** A finish in an old session log (the diary's table stays in the database). */
+export type FinishCount = { name: string; count: number };
 
 export const ACADEMY_STATUSES = ["pending", "approved", "rejected"] as const;
 export type AcademyStatus = (typeof ACADEMY_STATUSES)[number];
@@ -129,6 +85,9 @@ export type AcademyStatus = (typeof ACADEMY_STATUSES)[number];
 /** How the person registering relates to the academy. */
 export const REQUESTER_ROLES = ["owner", "head_coach", "manager"] as const;
 export type RequesterRole = (typeof REQUESTER_ROLES)[number];
+
+/** Links people tap: web pages only, so a stored link can never open the dialler or another app. */
+const webUrl = (key: keyof Messages["validation"]) => z.url({ protocol: /^https?$/, error: v(key) });
 
 const optionalText = (max: number) =>
   z
@@ -151,7 +110,7 @@ const academyFields = z.object({
   country: z.string().trim().length(2, v("country")).toUpperCase(),
   phone: z.string().trim().regex(/^\+?[0-9 ()-]{6,30}$/, v("phone")),
   email: z.email(v("email")).optional().or(z.literal("").transform(() => undefined)),
-  website: z.url(v("website")).optional().or(z.literal("").transform(() => undefined)),
+  website: webUrl("website").optional().or(z.literal("").transform(() => undefined)),
   instagram: z
     .string()
     .trim()
@@ -187,12 +146,48 @@ export const classInput = z.object({
 });
 export type ClassInput = z.infer<typeof classInput>;
 
-/** Roll call: who was present at one class on one date. Replaces the previous list for that date. */
+/** Roll call: one person's sheet for one class on one date, as it stands when they save it. */
 export const attendanceInput = z.object({
   date: z.iso.date(),
-  userIds: z.array(z.string().min(1)).max(500),
-  /** What was taught; shown in the calendar and prefilled into the students' session logs. */
+  /** Who is ticked on the sheet. */
+  studentIds: z.array(z.string().min(1)).max(500),
+  /** Who was ticked when the sheet was read and is not any more. Only these come off: a name that someone else added since (a student at the tablet, another coach) is on neither list, and stays. */
+  untickedIds: z.array(z.string().min(1)).max(500).default([]),
+  /** What was taught; shown in the calendar. */
   topic: z.string().trim().max(200).optional().transform((v) => v || undefined),
+});
+
+// ---------- Roll call taken by the students, on a device staff hand over (the kiosk) ----------
+
+/** The PIN staff choose at the hand-over and give to take the device back. */
+const kioskPin = z.string().regex(/^\d{4}$/, v("pin"));
+export const kioskInput = z.object({ date: z.iso.date(), pin: kioskPin });
+export const kioskUnlockInput = z.object({ pin: kioskPin });
+export const kioskCheckInInput = z.object({ studentId: z.string().min(1) });
+
+// ---------- Students (records kept by the academy's staff; a student has no account) ----------
+
+export const studentInput = z.object({
+  name: z.string().trim().min(2, v("studentName")).max(80),
+  belt: z.enum(BELTS),
+  stripes: z.number().int().min(0).max(6),
+  birthDate: z.iso.date().optional().or(z.literal("").transform(() => undefined)),
+  phone: z
+    .string()
+    .trim()
+    .regex(/^\+?[0-9 ()-]{6,30}$/, v("phone"))
+    .optional()
+    .or(z.literal("").transform(() => undefined)),
+  /** False once the student has left the academy. */
+  active: z.boolean().default(true),
+});
+export type StudentInput = z.infer<typeof studentInput>;
+
+/** A graduation: the belt (or stripe) the student received and when. */
+export const graduationInput = z.object({
+  belt: z.enum(BELTS),
+  stripes: z.number().int().min(0).max(6),
+  promotedOn: z.iso.date(),
 });
 
 // ---------- Calendar ----------
@@ -200,7 +195,7 @@ export const attendanceInput = z.object({
 export const EVENT_KINDS = ["competition", "seminar", "graduation", "open_mat", "social", "other"] as const;
 export type EventKind = (typeof EVENT_KINDS)[number];
 
-const optionalUrl = z.url(v("link")).optional().or(z.literal("").transform(() => undefined));
+const optionalUrl = webUrl("link").optional().or(z.literal("").transform(() => undefined));
 
 /** Something on the academy calendar besides the weekly classes. Competitions take sign-ups and results. */
 export const eventInput = z
@@ -212,7 +207,7 @@ export const eventInput = z
     endsAt: z.iso.datetime({ offset: true }).optional(),
     location: z.string().trim().max(200).optional().transform((v) => v || undefined),
     url: optionalUrl,
-    /** Last day students can sign up (competitions: the organizer's deadline). */
+    /** Competitions: the organizer's sign-up deadline, as a reminder. */
     signupUntil: z.iso.date().optional().or(z.literal("").transform(() => undefined)),
   })
   .refine((e) => !e.endsAt || e.endsAt >= e.startsAt, { message: v("endBeforeStart"), path: ["endsAt"] });
@@ -221,7 +216,8 @@ export type EventInput = z.infer<typeof eventInput>;
 export const RESULTS = ["gold", "silver", "bronze", "participated"] as const;
 export type Result = (typeof RESULTS)[number];
 
-export const rsvpInput = z.object({
+/** A student going to an event. */
+export const attendeeInput = z.object({
   /** Competitions: division as the athlete registered (e.g. "Adulto · Azul · -76 kg"). */
   category: z.string().trim().max(100).optional().transform((v) => v || undefined),
 });
@@ -232,7 +228,7 @@ export const occurrenceInput = z.object({
   note: z.string().trim().max(300).optional().transform((v) => v || undefined),
 });
 
-// ---------- Techniques (text-only catalog written by academy staff) ----------
+// ---------- Techniques (not in the app any more; the database keeps the tables and these enums) ----------
 
 export const TECHNIQUE_CATEGORIES = ["takedown", "guard", "pass", "sweep", "control", "submission", "escape"] as const;
 export type TechniqueCategory = (typeof TECHNIQUE_CATEGORIES)[number];
@@ -241,30 +237,6 @@ export const TECHNIQUE_POSITIONS = [
   "standing", "closed_guard", "open_guard", "half_guard", "side_control", "mount", "knee_on_belly", "back", "turtle", "leg_entanglement",
 ] as const;
 export type TechniquePosition = (typeof TECHNIQUE_POSITIONS)[number];
-
-export const techniqueInput = z.object({
-  name: z.string().trim().min(2, v("techniqueName")).max(80),
-  /** Other names for the same move ("armbar", "chave de braço"); the search matches them too. */
-  aliases: z.array(z.string().trim().min(1).max(80)).max(10).default([]),
-  category: z.enum(TECHNIQUE_CATEGORIES),
-  position: z.enum(TECHNIQUE_POSITIONS).nullable().default(null),
-  description: z.string().trim().max(10_000).default(""),
-  /** English versions, for the Rolar catalog (bilingual); academies write in their own language. */
-  nameEn: z.string().trim().max(80).nullable().default(null).transform((s) => s || null),
-  descriptionEn: z.string().trim().max(10_000).nullable().default(null).transform((s) => s || null),
-  /** Ids of the same catalog's techniques this one leads to (a chain, drawn as the technique graph). */
-  leadsTo: z.array(z.string().min(1).max(64)).max(20).default([]),
-});
-
-/** A user's own notes on a catalog technique, private to them. */
-export const techniqueNotesInput = z.object({ body: z.string().trim().max(5000) });
-
-// ---------- Board ----------
-
-export const announcementInput = z.object({
-  body: z.string().trim().min(2, v("announcement")).max(2000),
-  pinned: z.boolean().default(false),
-});
 
 // ---------- Billing (record keeping only: the app never moves money) ----------
 
@@ -279,7 +251,7 @@ export const planInput = z.object({
 });
 
 export const paymentInput = z.object({
-  userId: z.string().min(1),
+  studentId: z.string().min(1),
   amountCents: z.number().int().min(0).max(10_000_000),
   method: z.enum(PAYMENT_METHODS),
   paidOn: z.iso.date(),
@@ -288,6 +260,31 @@ export const paymentInput = z.object({
   months: z.number().int().min(1).max(12),
   note: z.string().trim().max(300).optional().transform((v) => v || undefined),
 });
+
+export const EXPENSE_CATEGORIES = ["rent", "payroll", "utilities", "equipment", "marketing", "taxes", "other"] as const;
+export type ExpenseCategory = (typeof EXPENSE_CATEGORIES)[number];
+
+/** Money the academy spent, recorded by its owner. A fixed cost (`monthly`: rent, wages) counts every month, see expenseCountsIn. */
+export const expenseInput = z
+  .object({
+    description: z.string().trim().min(2, v("expenseDescription")).max(80),
+    category: z.enum(EXPENSE_CATEGORIES),
+    amountCents: z.number().int().min(1, v("amount")).max(100_000_000),
+    /** The day it was paid; for a fixed cost, any day of the first month it counts. */
+    spentOn: z.iso.date(),
+    monthly: z.boolean().default(false),
+    /** The last month a fixed cost counts, YYYY-MM; empty while it goes on. */
+    endsOn: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, v("month")).nullish().or(z.literal("").transform(() => null)),
+  })
+  .refine((e) => !e.monthly || !e.endsOn || e.endsOn >= e.spentOn.slice(0, 7), { message: v("endBeforeStart"), path: ["endsOn"] })
+  .transform((e) => ({ ...e, endsOn: (e.monthly && e.endsOn) || null }));
+export type ExpenseInput = z.infer<typeof expenseInput>;
+
+/** Whether an expense counts in a month (YYYY-MM): a fixed cost from its first month to its last, anything else in the month it was paid. */
+export function expenseCountsIn(e: { spentOn: string; monthly: boolean; endsOn: string | null }, month: string) {
+  const first = e.spentOn.slice(0, 7);
+  return e.monthly ? first <= month && (!e.endsOn || month <= e.endsOn) : first === month;
+}
 
 export const BILLING_STATUSES = ["paid", "due", "late", "exempt", "no_plan"] as const;
 export type BillingStatus = (typeof BILLING_STATUSES)[number];

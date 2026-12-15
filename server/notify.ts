@@ -3,35 +3,21 @@ import { and, eq, inArray, isNull } from "drizzle-orm";
 import type { Db } from "./db/client";
 import { notifications } from "./db/schema";
 
-export type NotificationType =
-  | "oss"
-  | "comment"
-  | "follow"
-  | "membership_request"
-  | "membership_approved"
-  | "membership_rejected"
-  | "membership_removed"
-  | "coach_granted"
-  | "coach_revoked"
-  | "ownership_received"
-  | "ownership_transferred"
-  | "promotion_request"
-  | "promotion_confirmed"
-  | "academy_submitted"
-  | "academy_approved"
-  | "academy_rejected"
-  | "attendance_confirmed"
-  | "class_cancelled"
-  | "class_restored"
-  | "schedule_changed"
-  | "event_published"
-  | "event_changed"
-  | "event_cancelled"
-  | "event_result"
-  | "announcement"
-  | "payment_reminder"
-  | "report_resolved"
-  | "content_removed";
+/** What the app tells an account about. The table also holds older kinds (social, student notices): those are no longer shown. */
+export const NOTIFICATION_TYPES = [
+  "membership_request",
+  "membership_approved",
+  "membership_rejected",
+  "membership_removed",
+  "ownership_received",
+  "ownership_transferred",
+  "academy_submitted",
+  "academy_approved",
+  "academy_rejected",
+  "report_resolved",
+  "content_removed",
+] as const;
+export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 
 /**
  * Records one notification per recipient, skipping the actor themself. With `collapse`, recipients who still

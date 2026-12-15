@@ -1,22 +1,22 @@
 import { Hono } from "hono";
-import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
+import { ZodError } from "zod";
 
 import { messages, requestLocale } from "../src/shared/i18n";
 import type { Auth } from "./auth";
 import type { Db } from "./db/client";
-import { Failure, type AppEnv } from "./http";
+import { fail, Failure, type AppEnv } from "./http";
+import { kioskAllows } from "./policies";
 import { academiesRoutes } from "./routes/academies";
 import { adminRoutes } from "./routes/admin";
 import { billingRoutes } from "./routes/billing";
-import { boardRoutes } from "./routes/board";
+import { financeRoutes } from "./routes/finance";
 import { calendarRoutes } from "./routes/calendar";
 import { classesRoutes } from "./routes/classes";
+import { kioskRoutes } from "./routes/kiosk";
 import { me } from "./routes/me";
-import { promotionsRoutes } from "./routes/promotions";
-import { sessionsRoutes } from "./routes/sessions";
-import { techniquesRoutes } from "./routes/techniques";
-import { social } from "./routes/social";
+import { publicRoutes } from "./routes/public";
+import { studentsRoutes } from "./routes/students";
 
 export function createApp({
   db,
@@ -36,19 +36,10 @@ export function createApp({
     await next();
   });
 
-  app.use(
-    "*",
-    cors({
-      origin: (origin) => (trustedOrigins.includes(origin) ? origin : null),
-      credentials: true,
-      allowMethods: ["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
-      allowHeaders: ["Content-Type", "Authorization"],
-    }),
-  );
-
-  // CSRF, second layer behind the SameSite=Lax session cookie: browsers always say where a cross-site
-  // request comes from (Origin, Sec-Fetch-Site), so a change sent from another site is refused. The
-  // Android app sends neither header and is not affected.
+  // The web app is served from this same origin (through Vite's proxy in development), so there is no
+  // CORS: browsers already refuse other sites reading our answers. Changes need one more check (CSRF),
+  // behind the SameSite=Lax session cookie: browsers always say where a cross-site request comes from
+  // (Origin, Sec-Fetch-Site), so a change sent from another site is refused.
   app.use("*", async (c, next) => {
     if (!["GET", "HEAD", "OPTIONS"].includes(c.req.method)) {
       const origin = c.req.header("origin");
@@ -60,36 +51,42 @@ export function createApp({
     await next();
   });
 
-  app.on(["GET", "POST"], "/auth/*", (c) => auth.handler(c.req.raw));
-
   app.use("*", async (c, next) => {
     c.set("db", db);
     c.set("auth", auth);
     const session = await auth.api.getSession({ headers: c.req.raw.headers });
+    // Before the login routes too: a device handed to the students gets nothing from them either.
+    if (session?.session.kioskClassId && !kioskAllows(c.req.path.slice("/api".length))) fail(423, "kioskOnly");
     c.set("userId", session?.user.id ?? null);
+    c.set("sessionId", session?.session.id ?? null);
     // Login proves the e-mail (code or Google), so the admin list is a list of e-mails.
     c.set("isAdmin", !!session?.user.emailVerified && adminEmails.includes(session.user.email.toLowerCase()));
     c.set("adminEmails", adminEmails);
     await next();
   });
 
+  app.on(["GET", "POST"], "/auth/*", (c) => auth.handler(c.req.raw));
+
   app.get("/health", (c) => c.json({ ok: true }));
+  /** What the login screen needs before anyone is signed in: which ways of signing in this server offers. */
+  app.get("/config", (c) => c.json({ googleLogin: "google" in auth.options.socialProviders }));
   app.route("/me", me);
-  app.route("/", sessionsRoutes);
-  app.route("/", social);
+  app.route("/", publicRoutes);
   app.route("/", academiesRoutes);
-  app.route("/", promotionsRoutes);
+  app.route("/", studentsRoutes);
   app.route("/", classesRoutes);
+  app.route("/", kioskRoutes);
   app.route("/", calendarRoutes);
-  app.route("/", boardRoutes);
   app.route("/", billingRoutes);
-  app.route("/", techniquesRoutes);
+  app.route("/", financeRoutes);
   app.route("/admin", adminRoutes);
 
   app.onError((err, c) => {
     const m = messages(c.get("locale") ?? "en");
     if (err instanceof Failure) return c.json({ error: err.text(m) }, err.status);
     if (err instanceof HTTPException) return c.json({ error: err.message }, err.status);
+    // A query or path parameter that failed its schema: the caller's mistake, not ours.
+    if (err instanceof ZodError) return c.json({ error: m.errors.invalidRequest }, 400);
     console.error(err);
     return c.json({ error: m.errors.internal }, 500);
   });
