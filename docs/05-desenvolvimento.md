@@ -107,7 +107,8 @@ src/
   pages/                     uma tela por rota
     sign-in, onboarding, terms, privacy, settings, notifications
     academy-find, academy-form, academy (Início: ações rápidas e o dia), academy-about (a aba
-    Academia: números, presentes hoje, horários, ranking, medalhas, equipe), students, student (a ficha),
+    Academia: números, presentes hoje, horários, ranking, medalhas, equipe), students, student (a página do aluno, para ler),
+    student-form (cadastrar e editar a ficha),
     academy-schedule, roll-call, academy-calendar, event, event-form, academy-fees,
     academy-finance (o financeiro do responsável)
     admin-academies, admin-academy
@@ -130,9 +131,11 @@ server/                      API Hono
   policies.ts                TODAS as regras de acesso (equipe, responsável, admin)
   routes/                    me, academies (cadastro, busca, equipe), students, classes (horários e
                              chamada), calendar (eventos), billing (mensalidades), finance (gastos
-                             e o resumo financeiro), admin, public
+                             e o resumo financeiro), trials (página pública e aulas experimentais),
+                             admin, public
   notify.ts                  notificações dentro do app (só os tipos que o app ainda gera)
-  avatars.ts                 fotos de perfil (Vercel Blob, ou tabela em dev)
+  mail.ts                    e-mails (Resend; sem a chave, só escreve no log)
+  avatars.ts                 fotos de perfil (tabela `avatars`)
   vercel.ts                  entrada da Vercel Function
   db/                        schema Drizzle, migrações, cliente Neon|PGlite, seed
 scripts/                     vercel-output.mjs (deploy pela Build Output API), smoke-api.mjs
@@ -183,9 +186,41 @@ video/                       vídeo de apresentação (app antigo)
 - **Quem tem conta**: o responsável (`owner`) e os professores (`coach`), em `academy_members`. Um
   professor cria a conta, procura a academia e pede para entrar na equipe; o responsável aceita na página
   da academia. Linhas antigas com papel `student` não dão acesso a nada.
-- **Alunos são fichas**: `students` (por academia: nome, faixa, graus, data de nascimento e telefone
-  opcionais, plano, ativo). Presenças em `student_attendance`, pagamentos em `student_payments`,
+- **Alunos são fichas**: `students` (por academia: nome, faixa, graus, plano, ativo e, opcionais, data
+  de nascimento, telefone, e-mail, contato de emergência com nome e telefone, "aluno desde" e
+  observações; migração `0021_student_contacts.sql`). Salvar a ficha grava a ficha inteira: campo
+  esvaziado é apagado. A ficha mostra o contato de emergência com o telefone para ligar num toque. Só a
+  equipe vê esses dados; a tela de chamada pelos alunos recebe só nome e faixa. Presenças em `student_attendance`, pagamentos em `student_payments`,
   graduações em `student_promotions`, inscrições e resultados de eventos em `event_students`.
+- **Saúde e medidas (migração `0022_student_health.sql`)**: dados de saúde são categoria especial no
+  RGPD, então só existem com consentimento. `students.health_consent_on` guarda o dia em que a academia
+  registrou que o aluno (ou o responsável) autorizou; sem ele a API não guarda `health_notes` (lesões,
+  alergias, remédios) e recusa medidas (409). `student_measurements` guarda, por dia, peso (kg), altura
+  (cm), massa muscular (kg) e gordura (%), cada um opcional e com uma casa decimal; o IMC é calculado na
+  tela (`bmi` em `src/shared/domain.ts`), usando a última altura conhecida. Desmarcar a autorização e
+  salvar apaga as observações de saúde e as medidas na mesma transação. A lista de alunos não traz
+  nada disso: só a ficha aberta (`GET …/students/:id`). A ficha mostra a evolução de uma medida por vez
+  num gráfico de linha (`Trend` em `src/ui/charts.tsx`) e a tabela de todas. A prova do consentimento
+  (papel assinado, por exemplo) fica com a academia: os termos e a política dizem isso.
+- **Ver e editar são telas separadas** (como `event` e `event-form`): `/alunos/:id` mostra um resumo da
+  ficha (faixa, contatos com ligação num toque, aluno desde, observações, saúde) e os cartões de
+  histórico; o botão "Editar" leva a `/alunos/:id/editar`, onde estão o formulário, a autorização de
+  saúde e "Apagar ficha". Salvar volta para a página do aluno; cadastrar um novo volta para a lista.
+- **Cobrar no WhatsApp** (`FeeReminder` em `src/ui/academy-cards.tsx`, nas Mensalidades e no cartão de
+  mensalidades da página do aluno): aparece para quem tem meses em aberto. `billingStatus` devolve
+  `owed`, os meses em aberto, com o mês corrente mesmo antes do vencimento; o valor é
+  `owedCents` (períodos inteiros do plano: um trimestral cobra o trimestre). O botão é só um link
+  `wa.me` com o texto pronto (`whatsappLink` em `src/shared/domain.ts`): o app não envia nada nem guarda
+  que foi cobrado. A conversa só abre no número quando o telefone tem código do país (`+351…`); sem ele,
+  o WhatsApp pergunta a quem enviar, para não escrever a um desconhecido.
+- **Histórico na ficha** (`src/ui/student-history.tsx`, só leitura): `GET …/students/:id` traz também
+  `attendance` e `events`. Aulas: total de presenças, a última, e as últimas 8 semanas aula por aula. Como
+  cada aluno escolhe as suas turmas, **falta** é só a data de uma turma a que ele veio nessas 8 semanas,
+  com chamada feita (alguém presente ou folha salva em `class_occurrences`, não cancelada), em que ele
+  não estava; datas antes de entrar ou depois de sair não contam (`attendanceOf` em
+  `server/routes/students.ts`). Eventos: todos em que está na lista, com categoria e resultado, e a
+  contagem de medalhas. Mensalidades: situação, plano e pagamentos com a data de cada um, pelas rotas
+  de mensalidades que já existiam; o cartão só é montado para o responsável e a API recusa professores.
 - **Quem faz o quê**: professores cadastram e editam alunos, fazem a chamada, registram graduações e
   cuidam do calendário. Só o responsável vê as mensalidades, aceita ou remove professores e apaga uma
   ficha (apagar leva os pagamentos junto; um aluno que saiu fica "inativo" e mantém o histórico).
@@ -195,6 +230,14 @@ video/                       vídeo de apresentação (app antigo)
 - **Conversão (migração `0017_students.sql`)**: cada conta que era membro ativo de uma academia, ou que
   saiu deixando pagamentos, chamadas ou eventos, virou uma ficha nessa academia, com presenças,
   pagamentos, plano, graduações e eventos. E-mail e ano de nascimento da conta não foram copiados.
+- **Reconversão na entrada no ar (migração `0020_reconvert.sql`)**: a `0017` foi aplicada no banco de
+  produção por um build de preview (15/12/2026), com o app antigo ainda em uso. A `0020` roda no
+  primeiro deploy de produção do app novo: apaga as fichas feitas a partir de contas e refaz a
+  conversão com as tabelas antigas como estiverem nesse momento. Fichas feitas à mão (sem conta) e o
+  histórico delas ficam. O que for mudado numa ficha convertida pelo preview antes disso é descartado.
+- **Previews não migram o banco**: o preview usa o banco de produção, então `server/db/migrate.ts` não
+  faz nada quando `VERCEL_ENV=preview`. Um preview com mudança de schema ainda não aplicada vai falhar
+  nas partes novas; tirar a trava quando cada preview tiver a sua branch no Neon.
   `tests/students-conversion.test.ts` roda a mesma conversão sobre dados gravados do jeito antigo.
 - **O que ficou no banco**: as tabelas antigas (treinos, presenças e pagamentos por conta, pedidos de
   graduação, mural, técnicas, social) continuam lá e no schema, intactas. Nenhuma rota escreve nelas; o
@@ -202,6 +245,30 @@ video/                       vídeo de apresentação (app antigo)
   consegue entrar, baixar os dados antigos e apagar a conta (o que apaga também a ficha criada dela).
 - **Conta do responsável apagada**: a academia e as fichas ficam, sem responsável. Um admin passa a
   academia a outra pessoa (`POST /admin/academies/:id/owner`).
+
+## Publicar o remake em produção (ordem)
+
+Em 15/12/2026 `rolar.app` ainda roda o app antigo (ramo `main`); o remake só existe como prévia. A ordem
+importa, porque dois passos apagam coisas que não voltam.
+
+1. **Publicar**: juntar `remake` em `main`. O build aplica as migrações pendentes; a `0020` refaz as
+   fichas a partir das contas como elas estiverem nesse momento.
+2. **Conferir** em produção: entrar como responsável, ver alunos, chamadas e mensalidades.
+3. **Apagar o Blob store** na Vercel (Storage → rolar → Settings). Só agora: o app antigo lia as fotos
+   de lá. Leva junto as variáveis `BLOB_*`.
+4. **Remover as contas antigas** (`scripts/remove-old-accounts.sql`, à mão, no editor de SQL do Neon):
+   ficam o responsável e os professores ativos de cada academia e quem for acrescentado por e-mail (o
+   admin que também treina, por exemplo); as outras contas saem com o que era só delas (diário,
+   seguidores, notificações). **As fichas dos alunos ficam**, com chamadas, pagamentos e graduações: o
+   script primeiro desliga a ficha da conta, porque apagar uma conta apaga a ficha ligada a ela; a ficha
+   de quem fica continua ligada. O passo 1 do arquivo monta a lista de quem fica (tabela
+   `accounts_to_keep`) e mostra quem está nela e quanto sai; os e-mails a mais são escritos na hora, no
+   editor, e nunca salvos no arquivo, que é público. Ler a lista, criar um ponto de restauração no Neon,
+   e só então rodar o passo 2, que também apaga a lista. Nunca antes do passo 1 desta ordem: sem as
+   contas, a `0020` não tem de onde refazer as fichas. Quem perde a conta pode entrar de novo e começa do
+   zero; um admin continua admin, porque isso vem do e-mail (`ADMIN_EMAILS`). As tabelas antigas
+   continuam existindo, só mais vazias. `tests/students-conversion.test.ts` roda o arquivo sobre dados
+   do jeito antigo.
 
 ## Início e aba Academia
 
@@ -234,7 +301,8 @@ com `requireOwner`). É registro, como as mensalidades: o app não movimenta din
   fim; a regra é `expenseCountsIn` em `shared/domain.ts`, usada pela API e pela tela. É um registro
   só: mudar o valor muda todos os meses em que ele conta. Para o aluguel subir a partir de um mês,
   encerra-se o antigo e lança-se outro.
-- **Crescimento**: alunos ativos no fim de cada mês, pela data em que a ficha foi criada e por
+- **Crescimento**: alunos ativos no fim de cada mês, pelo "aluno desde" da ficha (`students.joined_on`;
+  sem ele, a data em que a ficha foi criada) e por
   `students.left_on`, gravada quando a ficha é marcada como inativa e apagada quando volta. A migração
   preenche as fichas já inativas com a última presença (ou a data da ficha).
 - **Indicadores** do mês escolhido: ticket médio, receita prevista, ponto de equilíbrio (pagantes
@@ -269,6 +337,64 @@ O tablet fica na bancada e os próprios alunos confirmam a presença antes da au
 - **Limites conhecidos**: um aluno pode confirmar o nome de outro, como numa lista de papel (o
   professor revê a folha); uma liberação esquecida de uma aula para a seguinte, no mesmo dia, continua
   aceitando nomes na primeira.
+
+## Aula experimental e página pública
+
+Cada academia tem um endereço público, `rolar.app/a/<slug>`, onde um visitante sem conta escolhe uma
+aula e deixa o contato. O app serve várias academias, então o endereço é o que separa uma da outra.
+
+- **Quem liga**: só o responsável, em Experimentais (`PUT /academies/:id/public-page`). A página só
+  existe para academia aprovada e com `trials_open`; fora disso responde 404, como um endereço errado.
+  Mostra o nome, a morada, o telefone, o site, o Instagram e as aulas; nunca alunos nem equipe.
+- **Aulas oferecidas**: as turmas com "Aceita aula experimental" (`academy_classes.trial`, ligado por
+  padrão), nos próximos 14 dias, sem as aulas canceladas e sem as de hoje que já começaram (no fuso
+  de quem abre a página).
+- **Pedido** (`POST /public/academies/:slug/trials`): nome, telefone, aula e observação opcional. Fica
+  em `trial_requests` (migração `0023`), ligado à academia e à turma.
+- **Abuso**: é a única rota que aceita escrita sem conta. Um campo escondido pega robôs (a resposta é
+  de sucesso e nada é guardado); o mesmo telefone na mesma aula não duplica; cinco pedidos por dia por
+  remetente e quarenta por academia, depois 429. O remetente é o endereço de rede passado por um HMAC
+  com o segredo da autenticação: o endereço em si não é guardado.
+- **Aviso**: a equipe recebe uma notificação no app (uma por leva, até ser lida) e o responsável, um
+  e-mail (`server/mail.ts`) sem o nome nem o telefone do visitante, só com a aula e o link.
+- **Acompanhar** (`/academia/:id/experimentais`, só a equipe): a confirmar → confirmado → veio ou não
+  veio. "Confirmar no WhatsApp" abre a conversa com a mensagem escrita (`wa.me`, como no lembrete de
+  mensalidade): quem envia é a pessoa, o app não manda nada. A tela também dá o endereço, o botão de
+  copiar e o QR para imprimir (`uqr`, que só calcula os quadrados; o desenho é um `<canvas>`).
+- **Na chamada**: quem pediu aquela aula aparece num cartão à parte e é marcado ali; não entra na
+  contagem de presenças, que é só de alunos.
+- **Virou aluno**: abre o cadastro com o nome e o telefone preenchidos; salvar com `?trial=<id>` cria
+  a ficha e marca o pedido na mesma transação. Apagar a ficha apaga o pedido.
+- **Retenção**: um pedido que não virou aluno é apagado 90 dias depois da aula (`TRIAL_KEPT_DAYS`). A
+  limpeza roda quando chega um pedido ou quando a equipe abre a lista, não num agendador: uma academia
+  parada guarda os pedidos velhos até alguém abrir a tela.
+- **Financeiro**: pediram, vieram e viraram alunos, nas aulas dos últimos 90 dias.
+- **Busca pública** (`/a`, `GET /public/academies?q=`): só academias com a página ligada, por nome ou
+  cidade. A busca não ignora acentos.
+- **Prévia do link**: o app é uma página só, então o WhatsApp e os outros robôs de prévia não veriam o
+  nome da academia. A Vercel manda `/a/<slug>` pedido por um desses robôs (pelo `user-agent`, em
+  `scripts/vercel-output.mjs`) para a API, que responde um HTML mínimo com o título e a descrição
+  (`routed()` em `server/app.ts`). Pessoas recebem o app normal. Em dev não há prévia.
+- `tests/trials.test.ts` cobre a página só quando ligada, o pedido, os limites, o aviso, o
+  acompanhamento até virar aluno, a retenção e os números do Financeiro.
+
+## Dependências
+
+Menos pacotes, menos alertas de segurança para acompanhar. Antes de acrescentar um, ver se o Node, o
+navegador ou o banco já fazem o trabalho.
+
+- **Sem `ws`**: o driver do Neon fala com o banco por WebSocket e usa o que vem no Node 22 ou mais novo
+  (`engines` no `package.json`; a Vercel roda Node 24). Conferido contra o Postgres do Docker.
+- **Sem `@vercel/blob`**: as fotos de perfil ficam na tabela `avatars`. O pacote trazia 25 outros e
+  quase um terço do código da função de produção, para guardar fotos de poucos KB de quem tem conta.
+- **Fotos que ficaram no Blob**: cinco, do app antigo, e não foram copiadas (decisão do dono do
+  projeto). A migração `0024` tira a foto do perfil de quem não tem a foto na tabela, para aparecerem as
+  iniciais em vez de uma imagem quebrada. O Blob store é apagado ao publicar o remake, não antes: ver
+  [a ordem](#publicar-o-remake-em-produção-ordem).
+- **Alertas que sobram no `npm audit`**: quatro moderados, de um `esbuild` antigo dentro do
+  `drizzle-kit`. É ferramenta de linha de comando, só na máquina de quem desenvolve, e a falha é do
+  servidor de desenvolvimento do esbuild, que o `drizzle-kit` não liga. `npm audit fix --force` não serve:
+  rebaixa o `drizzle-kit` para uma versão de anos atrás.
 
 ## Traduções
 
@@ -331,6 +457,19 @@ nomes são funções (`students: (n) => …`), o que resolve plurais sem bibliot
   tela fechada com o relógio adiantado um dia. Com a folha aberta e uma marcação não salva, um nome
   salvo por fora apareceu marcado sem apagar a marcação. `tests/kiosk.test.ts` cobre a trava, o PIN e
   a folha que não apaga o que não viu.
+
+- **Aula experimental** (mesma data), contra a API local com os dados demo, em desktop e 375×812: na
+  página pública, enviar sem escolher aula (aviso), escolher e enviar (confirmação com o dia e a
+  hora), endereço que não existe e a busca; como responsável, a lista com o pedido novo, o e-mail no
+  log sem dados do visitante, a notificação que abre a tela, "Já confirmei", "Virou aluno" com o
+  cadastro preenchido e a ficha criada, o visitante na chamada do dia, o cartão no Início e os números
+  no Financeiro; sem transbordo horizontal. Não conferidos: a prévia do link num WhatsApp de verdade,
+  o e-mail pelo Resend e a mensagem do WhatsApp (o link foi lido, não aberto).
+
+- **Sem `ws` e sem Blob** (mesma data): contra o Postgres do Docker, num banco à parte, o driver
+  conectou pelo WebSocket do Node 22, aplicou as 24 migrações, gravou numa transação e carregou os
+  dados demo; a função empacotada da Vercel respondeu uma busca que lê o banco e a prévia de link de
+  `/a/<slug>`.
 
 - **Financeiro** (mesma data), como responsável, em desktop, 1024×768, 768×1024 e 375×812, nos temas
   claro e escuro: os quatro números do mês com a variação, os três gráficos, trocar de mês pelo

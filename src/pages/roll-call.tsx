@@ -3,7 +3,7 @@ import { ChevronLeft, ChevronRight, TabletSmartphone } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 
-import { useRollCall, type RollCall } from "@/lib/academy";
+import { useRollCall, useTrials, type RollCall } from "@/lib/academy";
 import { api, errorText } from "@/lib/api";
 import { addDays, dayLong } from "@/lib/format";
 import { useT } from "@/lib/i18n";
@@ -11,6 +11,42 @@ import { useSave } from "@/lib/queries";
 import { useToday } from "@/lib/today";
 import { Avatar, BeltBar, Button, Confirm, Field, Loaded, Page } from "@/ui/kit";
 import { PinDialog } from "@/ui/pin-dialog";
+
+/**
+ * Visitors who asked for a trial in this class on this date. A tick says they came; it is saved at once,
+ * apart from the students' ticks (which wait for "save") and from the attendance count.
+ */
+function Visitors({ id, classId, date }: { id: string; classId: string; date: string }) {
+  const t = useT();
+  const here = useTrials(id).data?.filter((r) => r.classId === classId && r.date === date && r.status !== "joined") ?? [];
+  const set = useSave(({ trialId, came }: { trialId: string; came: boolean }) => api(`/academies/${id}/trials/${trialId}`, { method: "PATCH", json: { status: came ? "came" : "confirmed" } }));
+  if (!here.length) return null;
+  return (
+    <section className="card" aria-labelledby="visitors-title">
+      <h2 id="visitors-title">{t.trials.onRoll}</h2>
+      <p className="muted">{t.trials.onRollHint}</p>
+      <ul className="checklist">
+        {here.map((r) => (
+          <li key={r.id}>
+            <label>
+              <Avatar name={r.name} url={null} />
+              <span className="row-body">
+                <span className="row-title">{r.name}</span>
+                <span className="row-meta">{t.trials.status[r.status]}</span>
+              </span>
+              <input type="checkbox" checked={r.status === "came"} disabled={set.isPending} onChange={(e) => set.mutate({ trialId: r.id, came: e.target.checked })} />
+            </label>
+          </li>
+        ))}
+      </ul>
+      {set.error ? (
+        <p className="form-error" role="alert">
+          {errorText(set.error)}
+        </p>
+      ) : null}
+    </section>
+  );
+}
 
 function Sheet({ id, call }: { id: string; call: RollCall }) {
   const t = useT();
@@ -91,18 +127,18 @@ function Sheet({ id, call }: { id: string; call: RollCall }) {
         </div>
       ) : (
         <>
-          {/* For the class of today: the students take this roll call themselves, on this device. */}
-          {date === today ? (
-            <section className="card hand-over">
-              <div>
-                <h2>{t.kiosk.handOverTitle}</h2>
-                <p className="muted">{t.kiosk.handOverText}</p>
-              </div>
+          {/* For the class of today: the students take this roll call themselves, on this device. On another day the card stays, to say why there is no button. */}
+          <section className="card hand-over">
+            <div>
+              <h2>{t.kiosk.handOverTitle}</h2>
+              <p className="muted">{date === today ? t.kiosk.handOverText : t.kiosk.onlyToday}</p>
+            </div>
+            {date === today ? (
               <Button kind="ghost" icon={TabletSmartphone} onClick={() => setHandingOver(true)}>
                 {t.kiosk.handOver}
               </Button>
-            </section>
-          ) : null}
+            ) : null}
+          </section>
 
           <Field label={t.rollCall.topic} hint={t.rollCall.topicHint}>
             <input
@@ -117,6 +153,7 @@ function Sheet({ id, call }: { id: string; call: RollCall }) {
             />
           </Field>
 
+          <Visitors id={id} classId={call.class.id} date={date} />
           {students.length ? (
             <>
               <div className="toolbar">

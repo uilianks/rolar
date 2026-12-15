@@ -229,12 +229,17 @@ describe("students", () => {
     expect((await api.call("POST", base, { cookie: outsider.cookie, json: { name: "Ana Lima", belt: "white", stripes: 0 } })).status).toBe(403);
     expect((await api.call("POST", base, { cookie: coach.cookie, json: { name: "A", belt: "white", stripes: 0 } })).status).toBe(400);
     expect((await api.call("POST", base, { cookie: coach.cookie, json: { name: "Ana Lima", belt: "white", stripes: 0, phone: "liga-me" } })).status).toBe(400);
-    const ana = await api.call("POST", base, { cookie: coach.cookie, json: { name: "Ana Lima", belt: "grey", stripes: 2, birthDate: "2016-05-04", phone: "+351 912 345 678" } });
+    // Contacts, the day they started and notes are optional; what is given is checked.
+    const contacts = { email: "marta@example.com", emergencyName: "  Marta Lima ", emergencyPhone: "+351 911 111 111", joinedOn: "2024-03-01", notes: "Treina só às terças" };
+    for (const bad of [{ email: "marta@" }, { emergencyPhone: "liga-me" }, { joinedOn: "março" }, { notes: "x".repeat(501) }])
+      expect((await api.call("POST", base, { cookie: coach.cookie, json: { name: "Ana Lima", belt: "white", stripes: 0, ...bad } })).status).toBe(400);
+    const ana = await api.call("POST", base, { cookie: coach.cookie, json: { name: "Ana Lima", belt: "grey", stripes: 2, birthDate: "2016-05-04", phone: "+351 912 345 678", ...contacts } });
     expect(ana.status).toBe(201);
-    expect(ana.data).toMatchObject({ name: "Ana Lima", belt: "grey", stripes: 2, birthDate: "2016-05-04", phone: "+351 912 345 678", active: true });
+    expect(ana.data).toMatchObject({ name: "Ana Lima", belt: "grey", stripes: 2, birthDate: "2016-05-04", phone: "+351 912 345 678", active: true, ...contacts, emergencyName: "Marta Lima" });
     // The form sends empty fields as "".
-    const rui = await api.call("POST", base, { cookie: owner.cookie, json: { name: "Rui Paz", belt: "white", stripes: 4, birthDate: "", phone: "" } });
-    expect(rui.data).toMatchObject({ birthDate: null, phone: null });
+    const empty = { birthDate: "", phone: "", email: "", emergencyName: " ", emergencyPhone: "", joinedOn: "", notes: "" };
+    const rui = await api.call("POST", base, { cookie: owner.cookie, json: { name: "Rui Paz", belt: "white", stripes: 4, ...empty } });
+    expect(rui.data).toMatchObject({ birthDate: null, phone: null, email: null, emergencyName: null, emergencyPhone: null, joinedOn: null, notes: null });
 
     const list = await api.call("GET", base, { cookie: coach.cookie });
     expect(list.data.map((x: { name: string; attendance30d: number }) => [x.name, x.attendance30d])).toEqual([["Ana Lima", 0], ["Rui Paz", 0]]);
@@ -243,7 +248,8 @@ describe("students", () => {
 
     // Someone who leaves is marked inactive; the record stays.
     const left = await api.call("PUT", `${base}/${ana.data.id}`, { cookie: coach.cookie, json: { name: "Ana Lima", belt: "grey", stripes: 3, active: false } });
-    expect(left.data).toMatchObject({ stripes: 3, active: false, phone: null });
+    // Saving writes the whole record: what the form no longer carries is cleared.
+    expect(left.data).toMatchObject({ stripes: 3, active: false, phone: null, email: null, emergencyName: null, emergencyPhone: null, joinedOn: null, notes: null });
 
     // A graduation updates the belt on the record; one from the past, added later, does not.
     const path = `${base}/${rui.data.id}`;
@@ -275,6 +281,113 @@ describe("students", () => {
     expect((await api.call("DELETE", path, { cookie: owner.cookie })).status).toBe(204);
     expect((await api.call("GET", base, { cookie: owner.cookie })).data).toHaveLength(1);
     expect(await api.db.select().from(s.studentPromotions).where(eq(s.studentPromotions.studentId, rui.data.id))).toHaveLength(0);
+  });
+
+  it("show the classes a student came to and missed, and the events with their results", async () => {
+    const owner = await api.user("mestre_historico");
+    const a = await api.approvedAcademy(owner.cookie, { name: "Academia Histórico", instagram: "historico" });
+    const coach = await coachOf(a.id, owner.cookie, "coach_historico");
+    const base = `/academies/${a.id}`;
+    const day = (ago: number) => new Date(Date.now() - ago * 86_400_000).toISOString().slice(0, 10);
+    const student = async (name: string, joinedOn?: string) => (await api.call("POST", `${base}/students`, { cookie: coach.cookie, json: { name, belt: "white", stripes: 0, joinedOn } })).data.id as string;
+    const ana = await student("Ana Lima", day(30));
+    const bia = await student("Bia Reis");
+    const klass = async (title: string) => (await api.call("POST", `${base}/classes`, { cookie: owner.cookie, json: { weekday: 1, startTime: "19:00", durationMin: 60, title, kind: "gi" } })).data.id as string;
+    const gi = await klass("Gi");
+    const nogi = await klass("No-gi");
+    const detail = async () => (await api.call("GET", `${base}/students/${ana}`, { cookie: coach.cookie })).data;
+    expect(await detail()).toMatchObject({ attendance: { weeks: 8, total: 0, last: null, sessions: [] }, events: [] });
+
+    // The dates are written straight to the tables: the API only takes a roll call for a recent date.
+    const present = (classId: string, studentId: string, ago: number) => api.db.insert(s.studentAttendance).values({ classId, studentId, date: day(ago) });
+    await present(gi, ana, 3);
+    await present(gi, bia, 3);
+    await present(gi, bia, 10); // roll called, Ana was not there
+    await api.db.insert(s.classOccurrences).values({ classId: gi, date: day(17) }); // a roll saved with nobody on it
+    await api.db.insert(s.classOccurrences).values({ classId: gi, date: day(24), cancelled: true }); // no class that day
+    await present(gi, bia, 40); // before Ana joined
+    await present(gi, ana, 70); // more than eight weeks back: counted, not listed
+    await present(nogi, bia, 4); // a class Ana does not come to
+    const sessions = async () => (await detail()).attendance.sessions.map((x: { date: string; title: string; present: boolean }) => [x.date, x.title, x.present]);
+    expect((await detail()).attendance).toMatchObject({ total: 2, last: day(3) });
+    expect(await sessions()).toEqual([[day(3), "Gi", true], [day(10), "Gi", false], [day(17), "Gi", false]]);
+    // After she left, the classes are no longer hers to miss.
+    await api.db.update(s.students).set({ active: false, leftOn: day(12) }).where(eq(s.students.id, ana));
+    expect(await sessions()).toEqual([[day(3), "Gi", true], [day(17), "Gi", false]]);
+
+    // Every event she was listed in, latest first, with the division and the result.
+    const event = async (kind: string, title: string, ago: number) =>
+      (await api.call("POST", `${base}/events`, { cookie: owner.cookie, json: { kind, title, startsAt: new Date(Date.now() - ago * 86_400_000).toISOString() } })).data.id as string;
+    const open = await event("competition", "Porto Open", 20);
+    const seminar = await event("seminar", "Seminário", 5);
+    await event("competition", "Sem a Ana", 2);
+    await api.call("PUT", `${base}/events/${open}/attendees/${ana}`, { cookie: coach.cookie, json: { category: "Adulto branca leve" } });
+    await api.call("PUT", `${base}/events/${seminar}/attendees/${ana}`, { cookie: coach.cookie, json: {} });
+    expect((await api.call("PUT", `${base}/events/${open}/results/${ana}`, { cookie: coach.cookie, json: { result: "gold" } })).status).toBe(204);
+    expect((await detail()).events.map((e: { title: string; kind: string; category: string | null; result: string | null }) => [e.title, e.kind, e.category, e.result])).toEqual([
+      ["Seminário", "seminar", null, null],
+      ["Porto Open", "competition", "Adulto branca leve", "gold"],
+    ]);
+
+    // Fees stay with the owner: the record a coach opens says nothing about them.
+    const opened = await detail();
+    for (const key of ["planId", "payments", "plan"]) expect(opened).not.toHaveProperty(key);
+    expect((await api.call("GET", `${base}/students/${ana}/payments`, { cookie: coach.cookie })).status).toBe(403);
+    expect((await api.call("GET", `${base}/students/${ana}/payments`, { cookie: owner.cookie })).status).toBe(200);
+  });
+
+  it("keep health data and measurements only with the student's consent", async () => {
+    const owner = await api.user("mestre_saude");
+    const outsider = await api.user("fora_saude");
+    const a = await api.approvedAcademy(owner.cookie, { name: "Academia Saúde", instagram: "saude" });
+    const coach = await coachOf(a.id, owner.cookie, "coach_saude");
+    const base = `/academies/${a.id}/students`;
+    const today = new Date().toISOString().slice(0, 10);
+    const record = { name: "Ana Lima", belt: "white", stripes: 0 };
+
+    // Without the consent, what is typed about health is not kept, and nothing is measured.
+    const ana = await api.call("POST", base, { cookie: coach.cookie, json: { ...record, healthNotes: "Asma" } });
+    expect(ana.data).toMatchObject({ healthConsentOn: null, healthNotes: null });
+    const path = `${base}/${ana.data.id}`;
+    expect((await api.call("POST", `${path}/measurements`, { cookie: coach.cookie, json: { measuredOn: today, weightKg: 70 } })).status).toBe(409);
+
+    // With it, the record keeps the day it was given, and saving again does not move that day.
+    await api.db.update(s.students).set({ healthConsentOn: "2026-01-05" }).where(eq(s.students.id, ana.data.id));
+    const agreed = await api.call("PUT", path, { cookie: coach.cookie, json: { ...record, healthConsent: true, healthNotes: " Asma; joelho direito operado " } });
+    expect(agreed.data).toMatchObject({ healthConsentOn: "2026-01-05", healthNotes: "Asma; joelho direito operado" });
+    const bia = await api.call("POST", base, { cookie: owner.cookie, json: { name: "Bia Reis", belt: "blue", stripes: 1, healthConsent: true, healthNotes: "" } });
+    expect(bia.data).toMatchObject({ healthConsentOn: today, healthNotes: null });
+    // The list of everyone carries no health data: it comes only with the record opened.
+    const listed = (await api.call("GET", base, { cookie: coach.cookie })).data[0];
+    expect(listed).not.toHaveProperty("healthNotes");
+    expect(listed).not.toHaveProperty("healthConsentOn");
+
+    // A day's measures: at least one, each within what a person can measure, kept with one decimal.
+    for (const bad of [{}, { weightKg: 5 }, { heightCm: 300 }, { fatPct: 90 }, { weightKg: "70" }, { measuredOn: "ontem", weightKg: 70 }])
+      expect((await api.call("POST", `${path}/measurements`, { cookie: coach.cookie, json: { measuredOn: today, ...bad } })).status).toBe(400);
+    expect((await api.call("POST", `${path}/measurements`, { cookie: outsider.cookie, json: { measuredOn: today, weightKg: 70 } })).status).toBe(403);
+    const first = await api.call("POST", `${path}/measurements`, { cookie: coach.cookie, json: { measuredOn: "2026-02-01", weightKg: 82.44, heightCm: 178, muscleKg: 35.06, fatPct: 21.5 } });
+    expect(first.status).toBe(201);
+    expect(first.data).toMatchObject({ measuredOn: "2026-02-01", weightKg: 82.4, heightCm: 178, muscleKg: 35.1, fatPct: 21.5 });
+    await api.call("POST", `${path}/measurements`, { cookie: owner.cookie, json: { measuredOn: "2026-04-01", weightKg: 80, heightCm: null } });
+    const other = await api.call("POST", `${base}/${bia.data.id}/measurements`, { cookie: coach.cookie, json: { measuredOn: today, weightKg: 58 } });
+    const measured = (await api.call("GET", path, { cookie: coach.cookie })).data;
+    expect(measured.measurements.map((m: { measuredOn: string; weightKg: number; heightCm: number | null }) => [m.measuredOn, m.weightKg, m.heightCm])).toEqual([["2026-04-01", 80, null], ["2026-02-01", 82.4, 178]]);
+
+    // One taken by mistake is deleted, through its own student only.
+    expect((await api.call("DELETE", `${path}/measurements/${other.data.id}`, { cookie: coach.cookie })).status).toBe(204);
+    expect((await api.call("GET", `${base}/${bia.data.id}`, { cookie: coach.cookie })).data.measurements).toHaveLength(1);
+    expect((await api.call("DELETE", `${path}/measurements/${first.data.id}`, { cookie: coach.cookie })).status).toBe(204);
+    expect((await api.call("GET", path, { cookie: coach.cookie })).data.measurements).toHaveLength(1);
+
+    // Consent taken back: the health notes and the measurements go; another student's stay.
+    const back = await api.call("PUT", path, { cookie: coach.cookie, json: { ...record, healthConsent: false, healthNotes: "Asma" } });
+    expect(back.data).toMatchObject({ healthConsentOn: null, healthNotes: null });
+    expect(await api.db.select().from(s.studentMeasurements).where(eq(s.studentMeasurements.studentId, ana.data.id))).toHaveLength(0);
+    expect(await api.db.select().from(s.studentMeasurements).where(eq(s.studentMeasurements.studentId, bia.data.id))).toHaveLength(1);
+    // Erasing a record takes its measurements with it.
+    expect((await api.call("DELETE", `${base}/${bia.data.id}`, { cookie: owner.cookie })).status).toBe(204);
+    expect(await api.db.select().from(s.studentMeasurements)).toHaveLength(0);
   });
 });
 

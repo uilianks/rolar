@@ -49,7 +49,7 @@ heatmaps, processamento de GPS).
 
 1. Cadastro/login (código de 6 dígitos por e-mail + Google opcional), idade mínima 13 anos.
 2. Perfil: nome, foto (recortada no app; menores ficam com as iniciais), faixa/graus, academia. Peso
-   não é coletado (minimização do RGPD).
+   de quem tem conta não é coletado (minimização do RGPD).
 3. Registrar treino (formulário curto, < 15 s) e editar/apagar.
 4. Diário + calendário + estatísticas: horas no tatame, treinos/semana, sequência, distribuição gi/no-gi.
 5. Academias: cadastrar (com verificação por admin), entrar (pedido aprovado pelo professor), lista de membros.

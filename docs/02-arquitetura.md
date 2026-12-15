@@ -11,8 +11,7 @@
  │ server/  Hono numa Vercel Function (Node, bundle ESM)        │
  │   ├─ Better Auth  (/api/auth/*)                              │
  │   ├─ rotas da app (/api/sessions, /api/academies, …) + zod   │
- │   ├─ Drizzle ORM ──────────────► Neon Postgres (Frankfurt)   │
- │   └─ fotos de perfil ──────────► Vercel Blob (privado)       │
+ │   └─ Drizzle ORM ──────────────► Neon Postgres (Frankfurt)   │
  │ src/shared/  domínio, validação e textos (pt/en) dos dois    │
  └──────────────────────────────────────────────────────────────┘
 ```
@@ -33,7 +32,7 @@ A primeira versão era Expo (web + Android); o remake de 12/2026 ficou só com a
 | Autorização | **Na API**, em funções de política (`membership`, `isActiveStaff`, `canManageBilling`…), testadas | Sem Supabase não há RLS pronta; centralizar as regras num módulo evita checagens espalhadas. |
 | Validação | **zod**, schemas compartilhados entre app e API | Mesma regra no formulário e no servidor. |
 | Dados no app | TanStack Query | Cache e paginação do diário. Depois de qualquer gravação, tudo o que está na tela é lido de novo. |
-| Fotos | **Vercel Blob privado** (fotos de perfil) | O app recorta e reduz a 256×256 JPEG (~5–20 KB); a API guarda no Blob e serve por `/api/avatars/:id`. Sem credenciais do Blob (dev, testes) ficam na tabela `avatars`. Fotos de treino continuam na fase 2; com volume, reavaliar Cloudflare R2 (sem custo de saída). |
+| Fotos | **Tabela `avatars` no Postgres** (fotos de perfil) | O app recorta e reduz a 256×256 JPEG (~5–20 KB); a API guarda na tabela e serve por `/api/avatars/:id`. Só quem tem conta (responsável e professores) tem foto, então não precisam de um serviço de arquivos. Até 15/12/2026 ficavam no Vercel Blob (ver [05](05-desenvolvimento.md#dependências)). |
 | Textos / idiomas | Dicionários tipados em `src/shared/i18n/` (pt é a fonte, en tem o mesmo formato) | Sem biblioteca: o typecheck acusa chave faltando. O app segue o idioma do navegador ou o escolhido em Configurações; a API responde no `Accept-Language` do pedido (erros, validação, e-mail de login, CSV). |
 | Push | Web Push (fase 2) | Hoje as notificações ficam dentro do app. |
 | Testes | Vitest; API testada contra **PGlite** (Postgres em WASM, sem Docker) | Testes das políticas de acesso rodam rápidos no CI. PGlite também é o banco de desenvolvimento; quem quiser Postgres real usa `compose.yaml` (Postgres + proxy do Neon). |
@@ -71,4 +70,4 @@ ativos. O site estático não conta como invocação.
 | Neon Auth (auth gerenciado do Neon) | Mais um serviço externo; Better Auth no próprio banco é igualmente grátis e portátil. |
 | Expo / React Native (web + Android) | Foi a primeira versão. Sem build de loja, o Android nunca saiu, e a camada React Native pesava na web (bundle ~5× maior). |
 | Next.js | Não há páginas públicas para pré-renderizar; uma SPA estática com a API Hono que já existia é mais simples. |
-| Cloudflare R2 já para as fotos de perfil | Mais uma conta e credenciais; as fotos de perfil (~10 KB cada) cabem com folga na cota do Vercel Blob. Volta a ser opção para as fotos de treino. |
+| Cloudflare R2 ou Vercel Blob para as fotos de perfil | Mais um serviço, credenciais e dependências; as fotos de perfil (~10 KB cada, só de quem tem conta) cabem com folga no Postgres. |

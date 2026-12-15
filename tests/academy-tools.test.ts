@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import * as s from "../server/db/schema";
 import { billingStatus } from "../server/routes/billing";
-import { addMonths } from "../src/shared/domain";
+import { addMonths, owedCents, whatsappLink } from "../src/shared/domain";
 import { testApi } from "./helpers";
 
 let api: Awaited<ReturnType<typeof testApi>>;
@@ -56,6 +56,26 @@ describe("billing status", () => {
     expect(billingStatus(plan, [{ coversFrom: "2026-12", months: 3 }], "2027-02-20", 8)).toMatchObject({ status: "paid", paidThrough: "2027-02" });
     // Paid in advance.
     expect(billingStatus(plan, [{ coversFrom: "2026-11", months: 1 }], "2026-10-20", 8).status).toBe("paid");
+  });
+
+  it("names the months in open and what settles them, for a reminder", () => {
+    // This month is in open before it is late; nothing is, once it is paid or there is nothing to pay.
+    expect(billingStatus(plan, [{ coversFrom: "2026-09", months: 1 }], "2026-10-05", 8).owed).toEqual(["2026-10"]);
+    expect(billingStatus(plan, [{ coversFrom: "2026-07", months: 1 }], "2026-10-05", 8).owed).toEqual(["2026-08", "2026-09", "2026-10"]);
+    expect(billingStatus(plan, [], "2026-10-09", 8).owed).toEqual(["2026-10"]);
+    for (const clear of [billingStatus(plan, [{ coversFrom: "2026-10", months: 1 }], "2026-10-15", 8), billingStatus({ ...plan, priceCents: 0 }, [], "2026-10-15", 8), billingStatus(null, [], "2026-10-15", 8)])
+      expect(clear.owed).toEqual([]);
+    // A monthly plan is paid by the month; a quarterly one, a whole quarter at a time.
+    expect(owedCents(plan, 3)).toBe(13500);
+    const quarterly = { priceCents: 12000, periodMonths: 3 };
+    expect([1, 3, 4].map((months) => owedCents(quarterly, months))).toEqual([12000, 12000, 24000]);
+  });
+
+  it("opens WhatsApp on the number only when it carries its country code", () => {
+    expect(whatsappLink("+351 912 345-678", "Olá! 45,00 € & tal")).toBe("https://wa.me/351912345678?text=Ol%C3%A1!%2045%2C00%20%E2%82%AC%20%26%20tal");
+    // Without it the number could be anyone's in another country: WhatsApp asks whom to send it to.
+    expect(whatsappLink("912 345 678", "Olá")).toBe("https://wa.me/?text=Ol%C3%A1");
+    expect(whatsappLink(null, "Olá")).toBe("https://wa.me/?text=Ol%C3%A1");
   });
 });
 
@@ -165,6 +185,10 @@ describe("finance", () => {
     expect((await finance()).months.at(-1)).toMatchObject({ students: 1, left: 1 });
     await api.call("PUT", `${base}/students/${rui}`, { cookie: owner.cookie, json: { ...record, active: true } });
     expect((await finance()).months.at(-1)).toMatchObject({ students: 2, left: 0 });
+    // Someone counts from the day the record says they started, not from the day the record was made.
+    expect((await finance()).months.slice(-3).map((m) => m.students)).toEqual([0, 0, 2]);
+    await api.call("PUT", `${base}/students/${rui}`, { cookie: owner.cookie, json: { ...record, joinedOn: `${addMonths(month, -2)}-10` } });
+    expect((await finance()).months.slice(-3).map((m) => m.students)).toEqual([1, 1, 2]);
   });
 });
 

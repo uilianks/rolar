@@ -58,9 +58,14 @@ export default function Students() {
       wide
       title={t.nav.students}
       action={
-        <Link to={`${base}/alunos/novo`} className="btn btn-primary btn-small">
-          <Plus aria-hidden /> {t.students.add}
-        </Link>
+        <span className="head-actions">
+          <Link to={`${base}/experimentais`} className="btn btn-ghost btn-small">
+            {t.trials.nav}
+          </Link>
+          <Link to={`${base}/alunos/novo`} className="btn btn-primary btn-small">
+            <Plus aria-hidden /> {t.students.add}
+          </Link>
+        </span>
       }
     >
       <Loaded query={students}>

@@ -36,6 +36,7 @@ const publicColumns = {
   website: s.academies.website,
   instagram: s.academies.instagram,
   status: s.academies.status,
+  trialsOpen: s.academies.trialsOpen,
   studentCount,
 };
 

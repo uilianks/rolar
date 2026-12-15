@@ -65,6 +65,9 @@ export const router = createBrowserRouter([
       { path: "/termos", ...page(() => import("./pages/terms")) },
       { path: "/privacidade", ...page(() => import("./pages/privacy")) },
       { path: "/chamada", ...page(() => import("./pages/kiosk")) },
+      // Open to anyone: the academies with a public page, and each one's page with its trial-class form.
+      { path: "/a", ...page(() => import("./pages/academies-public")) },
+      { path: "/a/:slug", ...page(() => import("./pages/trial")) },
       {
         Component: Gate,
         children: [
@@ -82,8 +85,10 @@ export const router = createBrowserRouter([
               { path: "/academia/:id/sobre", ...page(() => import("./pages/academy-about")) },
               { path: "/academia/:id/cadastro", ...page(() => import("./pages/academy-form")) },
               { path: "/academia/:id/alunos", ...page(() => import("./pages/students")) },
-              { path: "/academia/:id/alunos/novo", ...page(() => import("./pages/student")) },
+              { path: "/academia/:id/experimentais", ...page(() => import("./pages/academy-trials")) },
+              { path: "/academia/:id/alunos/novo", ...page(() => import("./pages/student-form")) },
               { path: "/academia/:id/alunos/:studentId", ...page(() => import("./pages/student")) },
+              { path: "/academia/:id/alunos/:studentId/editar", ...page(() => import("./pages/student-form")) },
               { path: "/academia/:id/horarios", ...page(() => import("./pages/academy-schedule")) },
               { path: "/academia/:id/chamada/:classId/:date", ...page(() => import("./pages/roll-call")) },
               { path: "/academia/:id/calendario", ...page(() => import("./pages/academy-calendar")) },

@@ -16,18 +16,19 @@ export const NOTIFICATION_TYPES = [
   "academy_rejected",
   "report_resolved",
   "content_removed",
+  "trial_request",
 ] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 
 /**
- * Records one notification per recipient, skipping the actor themself. With `collapse`, recipients who still
- * have an unread one of the same type and target are skipped, so a burst of edits (setting up a timetable)
- * shows up once.
+ * Records one notification per recipient, skipping the actor themself (null: a visitor without an account).
+ * With `collapse`, recipients who still have an unread one of the same type and target are skipped, so a
+ * burst (setting up a timetable, several trial requests) shows up once. Returns who was told.
  */
 export async function notify(
   db: Db,
   type: NotificationType,
-  actorId: string,
+  actorId: string | null,
   recipients: string[],
   targetId: string | null = null,
   { collapse = false } = {},
@@ -42,4 +43,5 @@ export async function notify(
     ids = ids.filter((r) => !skip.has(r));
   }
   if (ids.length) await db.insert(notifications).values(ids.map((userId) => ({ userId, actorId, type, targetId })));
+  return ids;
 }

@@ -6,6 +6,7 @@ import { messages, requestLocale } from "../src/shared/i18n";
 import type { Auth } from "./auth";
 import type { Db } from "./db/client";
 import { fail, Failure, type AppEnv } from "./http";
+import type { Mailer } from "./mail";
 import { kioskAllows } from "./policies";
 import { academiesRoutes } from "./routes/academies";
 import { adminRoutes } from "./routes/admin";
@@ -17,17 +18,33 @@ import { kioskRoutes } from "./routes/kiosk";
 import { me } from "./routes/me";
 import { publicRoutes } from "./routes/public";
 import { studentsRoutes } from "./routes/students";
+import { trialsRoutes } from "./routes/trials";
+
+/**
+ * Where a request really goes. A link-preview robot (WhatsApp, Instagram) asking for an academy's public
+ * page, /a/slug, is sent to this server instead of the web app (scripts/vercel-output.mjs picks them by
+ * user agent): it gets the API's preview of that page, which is all a robot reads.
+ */
+export function routed(request: Request) {
+  const url = new URL(request.url);
+  const page = url.pathname.match(/^\/a\/([^/]+)\/?$/);
+  return page ? new Request(new URL(`/api/public/academies/${page[1]}/preview`, url), request) : request;
+}
 
 export function createApp({
   db,
   auth,
   trustedOrigins,
   adminEmails,
+  mail,
+  baseUrl,
 }: {
   db: Db;
   auth: Auth;
   trustedOrigins: string[];
   adminEmails: string[];
+  mail: Mailer;
+  baseUrl: string;
 }) {
   const app = new Hono<AppEnv>().basePath("/api");
 
@@ -54,6 +71,8 @@ export function createApp({
   app.use("*", async (c, next) => {
     c.set("db", db);
     c.set("auth", auth);
+    c.set("mail", mail);
+    c.set("baseUrl", baseUrl);
     const session = await auth.api.getSession({ headers: c.req.raw.headers });
     // Before the login routes too: a device handed to the students gets nothing from them either.
     if (session?.session.kioskClassId && !kioskAllows(c.req.path.slice("/api".length))) fail(423, "kioskOnly");
@@ -79,6 +98,7 @@ export function createApp({
   app.route("/", calendarRoutes);
   app.route("/", billingRoutes);
   app.route("/", financeRoutes);
+  app.route("/", trialsRoutes);
   app.route("/admin", adminRoutes);
 
   app.onError((err, c) => {

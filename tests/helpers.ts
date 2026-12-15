@@ -1,15 +1,23 @@
 import { loadEnv } from "../server/env";
+import type { Mail } from "../server/mail";
 import { buildApp } from "../server/main";
 
 const ORIGIN = "http://localhost:5173";
 
-/** API backed by an in-memory PGlite; login codes are captured instead of e-mailed. */
+/** API backed by an in-memory PGlite; login codes and e-mails are captured instead of sent. */
 export async function testApi(overrides: Record<string, string> = {}) {
   const codes = new Map<string, string>();
   const env = loadEnv({ NODE_ENV: "test", DATABASE_URL: "", ADMIN_EMAILS: "admin@example.com", ...overrides });
-  const { app, handle } = await buildApp(env, async (email, code) => {
-    codes.set(email, code);
-  });
+  const mails: Mail[] = [];
+  const { app, handle } = await buildApp(
+    env,
+    async (email, code) => {
+      codes.set(email, code);
+    },
+    async (mail) => {
+      mails.push(mail);
+    },
+  );
   await handle.migrate();
 
   async function call(method: string, path: string, opts: { cookie?: string; json?: unknown; ip?: string; lang?: string } = {}) {
@@ -73,7 +81,7 @@ export async function testApi(overrides: Record<string, string> = {}) {
   /** A request with exactly these headers (call() always adds the web app's Origin). */
   const request = (path: string, init: RequestInit) => app.request(`http://localhost:8799/api${path}`, init);
 
-  return { call, request, signIn, user, approvedAcademy, db: handle.db, close: () => handle.close() };
+  return { call, request, signIn, user, approvedAcademy, mails, db: handle.db, close: () => handle.close() };
 }
 
 export function academyBody(extra: Record<string, unknown> = {}) {

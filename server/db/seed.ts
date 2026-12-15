@@ -117,6 +117,7 @@ async function main() {
       proof: "Academia de demonstração criada pelo seed.",
       submittedAt: daysAgo(120),
       reviewedAt: daysAgo(119),
+      trialsOpen: true,
       // Due a few days from now, so the demo always has fees "a vencer" next to the late ones.
       billingDueDay: Math.min(28, new Date(now).getDate() + 5),
     })
@@ -150,6 +151,13 @@ async function main() {
         birthDate: p.age ? `${new Date(now).getFullYear() - p.age}-0${between(1, 9)}-1${between(0, 9)}` : null,
         // The 3rd in every four has no phone on record; kids carry a guardian's number.
         phone: i % 4 === 2 ? null : `+351 91${between(1000000, 9999999)}`,
+        email: i % 3 === 1 ? null : `${p.name.toLowerCase().normalize("NFD").replace(/[^a-z ]/g, "").replace(" ", ".")}@example.com`,
+        // Every kid has a guardian to call, and so do half of the adults.
+        ...(p.age || i % 2 === 0 ? { emergencyName: `${pick(["Maria", "José", "Paula", "António"])} ${p.name.split(" ")[1]}`, emergencyPhone: `+351 96${between(1000000, 9999999)}` } : {}),
+        notes: i === 1 ? "Treina só de manhã. Prefere avisos por e-mail." : null,
+        // One in three agreed to health data being kept, from the day they joined.
+        healthConsentOn: i % 3 === 0 ? ymd(daysAgo(340 - i * 17)) : null,
+        healthNotes: i === 0 ? "Lesão antiga no joelho esquerdo: evitar chaves de perna. Alérgico a ibuprofeno." : null,
         planId: planOf(p).id,
         active: !LEFT.has(p.name),
         leftOn: LEFT.has(p.name) ? ymd(daysAgo(14)) : null,
@@ -159,6 +167,26 @@ async function main() {
     )
     .returning({ id: s.students.id, name: s.students.name, createdAt: s.students.createdAt });
   const idOf = (name: string) => students.find((x) => x.name === name)!.id;
+
+  // Those who agreed step on the scale every six weeks: adults lose a little fat and gain muscle, kids grow.
+  const tenth = (n: number) => Math.round(n * 10) / 10;
+  await db.insert(s.studentMeasurements).values(
+    STUDENTS.flatMap((p, i) => {
+      if (i % 3) return [];
+      const since = 340 - i * 17;
+      const height = p.age ? 108 + p.age * 4 : between(162, 188);
+      const weight = p.age ? 16 + p.age * 3 : height - 100 + between(-6, 10);
+      return Array.from({ length: Math.floor(since / 42) + 1 }, (_, n) => ({
+        studentId: idOf(p.name),
+        measuredOn: ymd(daysAgo(since - n * 42)),
+        weightKg: tenth(weight + (p.age ? n * 0.6 : -n * 0.5) + between(-4, 4) / 10),
+        // An adult's height is measured once; a kid's every time.
+        heightCm: p.age ? tenth(height + n * 0.7) : n ? null : height,
+        muscleKg: p.age ? null : tenth(weight * 0.42 + n * 0.25),
+        fatPct: p.age ? null : tenth(22 - n * 0.6 + between(-3, 3) / 10),
+      }));
+    }),
+  );
 
   // Weekly timetable (ISO weekdays) and roll calls for the past four weeks.
   const timetable = [
@@ -172,6 +200,27 @@ async function main() {
     .insert(s.academyClasses)
     .values(timetable.map((k) => ({ ...k, academyId: academy.id, createdAt: daysAgo(100) })))
     .returning();
+  // Trial classes asked for on the public page: two still to come, the rest already happened (one became a student).
+  const classOn = (ahead: number) => {
+    for (let d = ahead; ; d++) {
+      const day = daysAgo(-d);
+      const k = classes.find((x) => x.weekday === ((day.getDay() + 6) % 7) + 1);
+      if (k) return { classId: k.id, date: ymd(day) };
+    }
+  };
+  await db.insert(s.trialRequests).values(
+    (
+      [
+        ["Bruno Tavares", "+351 934 100 201", 1, "pending", "Tenho 28 anos, nunca treinei."],
+        ["Helena Matos", "934 100 202", 3, "pending", null],
+        ["Vasco Reis", "+351 934 100 203", 2, "confirmed", "É para o meu filho de 12 anos."],
+        ["Carla Nunes", "+351 934 100 204", -2, "came", null],
+        ["Tomás Brito", "+351 934 100 205", -9, "missed", null],
+        ["Ana Oliveira", "+351 934 100 206", -40, "joined", null],
+      ] as const
+    ).map(([name, phone, ahead, status, note]) => ({ academyId: academy.id, ...classOn(ahead), name, phone, note, status, studentId: status === "joined" ? idOf(name) : null, senderHash: "demo", createdAt: daysAgo(Math.max(1, 3 - ahead)) })),
+  );
+
   const attendance: (typeof s.studentAttendance.$inferInsert)[] = [];
   for (let ago = 3; ago <= 28; ago++) {
     // The last two days are left for the demo's "roll calls to do".

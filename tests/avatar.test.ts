@@ -36,6 +36,14 @@ it("stores a profile photo, serves it publicly and shows it next to the person",
   expect(await avatarUrl()).toBeNull();
 });
 
+it("erases the photo with the account", async () => {
+  const bia = await api.user("bia_foto");
+  await api.call("PUT", "/me/avatar", { cookie: bia.cookie, json: { image: jpeg } });
+  expect((await api.call("GET", `/avatars/${bia.id}`)).status).toBe(200);
+  expect((await api.call("DELETE", "/me", { cookie: bia.cookie })).status).toBe(204);
+  expect((await api.call("GET", `/avatars/${bia.id}`)).status).toBe(404);
+});
+
 it("rejects files that are not images, oversized ones, and minors", async () => {
   const caio = await api.user("caio_foto");
   const fake = `data:image/jpeg;base64,${Buffer.from("<script>alert(1)</script>").toString("base64")}`;

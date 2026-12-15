@@ -143,6 +143,8 @@ export const classInput = z.object({
   durationMin: z.number().int().min(15).max(300),
   title: z.string().trim().min(2, v("classTitle")).max(60),
   kind: z.enum(SESSION_KINDS),
+  /** Visitors may ask for a trial class in it, while the academy's public page is open. */
+  trial: z.boolean().default(true),
 });
 export type ClassInput = z.infer<typeof classInput>;
 
@@ -167,21 +169,73 @@ export const kioskCheckInInput = z.object({ studentId: z.string().min(1) });
 
 // ---------- Students (records kept by the academy's staff; a student has no account) ----------
 
+/** A form sends an empty field as "": nothing is kept for it. */
+const blank = z.literal("").transform(() => undefined);
+const phoneNumber = z
+  .string()
+  .trim()
+  .regex(/^\+?[0-9 ()-]{6,30}$/, v("phone"))
+  .optional()
+  .or(blank);
+
 export const studentInput = z.object({
   name: z.string().trim().min(2, v("studentName")).max(80),
   belt: z.enum(BELTS),
   stripes: z.number().int().min(0).max(6),
-  birthDate: z.iso.date().optional().or(z.literal("").transform(() => undefined)),
-  phone: z
-    .string()
-    .trim()
-    .regex(/^\+?[0-9 ()-]{6,30}$/, v("phone"))
-    .optional()
-    .or(z.literal("").transform(() => undefined)),
+  birthDate: z.iso.date().optional().or(blank),
+  phone: phoneNumber,
+  email: z.email(v("email")).max(120).optional().or(blank),
+  /** Who to call if something happens in class; for a minor, the guardian. */
+  emergencyName: optionalText(80),
+  emergencyPhone: phoneNumber,
+  /** The day they started training here, when that is not the day the record is made. */
+  joinedOn: z.iso.date().optional().or(blank),
+  notes: optionalText(500),
+  /** The student (or the guardian) agreed to the academy keeping health data and body measurements. */
+  healthConsent: z.boolean().default(false),
+  /** Injuries, allergies, medication. Kept only with the consent. */
+  healthNotes: optionalText(1000),
   /** False once the student has left the academy. */
   active: z.boolean().default(true),
 });
 export type StudentInput = z.infer<typeof studentInput>;
+
+// ---------- Trial classes (asked for by visitors, on the academy's public page) ----------
+
+/** A request waits (pending), is confirmed by the staff, and after the class the visitor came, missed it or joined as a student. */
+export const TRIAL_STATUSES = ["pending", "confirmed", "came", "missed", "joined"] as const;
+export type TrialStatus = (typeof TRIAL_STATUSES)[number];
+/** How many days ahead a visitor can pick a class. */
+export const TRIAL_DAYS_AHEAD = 14;
+/** A request that did not become a student is erased this many days after its class. */
+export const TRIAL_KEPT_DAYS = 90;
+
+/** What a visitor sends. `website` is a trap: people never see the field, robots fill it in. */
+export const trialInput = z.object({
+  classId: z.string().min(1).max(64),
+  date: z.iso.date(),
+  name: z.string().trim().min(2, v("studentName")).max(80),
+  phone: z.string().trim().regex(/^\+?[0-9 ()-]{6,30}$/, v("phone")),
+  note: optionalText(300),
+  website: z.string().max(200).optional(),
+});
+/** What the staff set by hand; "joined" comes only from making the student's record. */
+export const trialStatusInput = z.object({ status: z.enum(["pending", "confirmed", "came", "missed"]) });
+
+/** A body measure with one decimal, within what a person can measure; empty when it was not taken. */
+const measure = (min: number, max: number) =>
+  z
+    .number(v("measure"))
+    .min(min, v("measure"))
+    .max(max, v("measure"))
+    .transform((n) => Math.round(n * 10) / 10)
+    .nullish();
+/** What was measured on a day: at least one of weight (kg), height (cm), muscle mass (kg) and body fat (%). */
+export const measurementInput = z
+  .object({ measuredOn: z.iso.date(), weightKg: measure(10, 300), heightCm: measure(50, 250), muscleKg: measure(5, 150), fatPct: measure(2, 70) })
+  .refine((m) => [m.weightKg, m.heightCm, m.muscleKg, m.fatPct].some((x) => x != null), { message: v("measurementEmpty"), path: ["weightKg"] });
+/** Body mass index, from a weight in kg and a height in cm. */
+export const bmi = (weightKg: number, heightCm: number) => Math.round((weightKg / (heightCm / 100) ** 2) * 10) / 10;
 
 /** A graduation: the belt (or stripe) the student received and when. */
 export const graduationInput = z.object({
@@ -288,6 +342,14 @@ export function expenseCountsIn(e: { spentOn: string; monthly: boolean; endsOn: 
 
 export const BILLING_STATUSES = ["paid", "due", "late", "exempt", "no_plan"] as const;
 export type BillingStatus = (typeof BILLING_STATUSES)[number];
+/** What settles the months in open: whole periods of the plan (a quarterly plan is paid a quarter at a time). */
+export const owedCents = (plan: { priceCents: number; periodMonths: number }, months: number) => Math.ceil(months / plan.periodMonths) * plan.priceCents;
+/**
+ * A link that opens WhatsApp with a message written, for the person to read and send themselves. The chat
+ * opens on the number only when it carries its country code ("+351 912…"); otherwise WhatsApp asks whom
+ * to send it to.
+ */
+export const whatsappLink = (phone: string | null, text: string) => `https://wa.me/${phone?.trim().startsWith("+") ? phone.replace(/\D/g, "") : ""}?text=${encodeURIComponent(text)}`;
 
 /** "YYYY-MM" plus n months. */
 export function addMonths(month: string, n: number) {

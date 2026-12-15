@@ -8,6 +8,7 @@ import { messages, requestLocale, type Locale } from "../src/shared/i18n";
 import type { Db } from "./db/client";
 import * as schema from "./db/schema";
 import type { Env } from "./env";
+import { defaultMailer, type Mailer } from "./mail";
 
 /**
  * Login is a 6-digit code sent by e-mail: it works the same in the browser and in the installed app
@@ -15,24 +16,14 @@ import type { Env } from "./env";
  */
 export type LoginCodeSender = (email: string, code: string, locale: Locale) => Promise<void>;
 
-/** Resend in production; in development the code is printed so login works without an e-mail domain. */
-export function defaultLoginCodeSender(env: Env): LoginCodeSender {
+/** By e-mail in production; in development the code is printed so login works without an e-mail domain. */
+export function defaultLoginCodeSender(env: Env, mail: Mailer = defaultMailer(env)): LoginCodeSender {
   if (!env.RESEND_API_KEY) {
     return async (email, code) => console.info(`[login-code] ${email}: ${code}`);
   }
   return async (email, code, locale) => {
     const m = messages(locale).loginEmail;
-    const res = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        from: env.EMAIL_FROM,
-        to: email,
-        subject: m.subject(code),
-        text: m.text(code),
-      }),
-    });
-    if (!res.ok) throw new Error(`Resend ${res.status}: ${await res.text()}`);
+    await mail({ to: email, subject: m.subject(code), text: m.text(code) });
   };
 }
 

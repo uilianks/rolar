@@ -17,6 +17,7 @@ export const classColumns = {
   durationMin: s.academyClasses.durationMin,
   title: s.academyClasses.title,
   kind: s.academyClasses.kind,
+  trial: s.academyClasses.trial,
 };
 
 /** ISO weekday (1 = Monday) of a YYYY-MM-DD date. */
@@ -44,14 +45,14 @@ function isValidTimeZone(tz: string) {
   }
 }
 
-function timeZone(c: Parameters<typeof viewer>[0]) {
+export function timeZone(c: Parameters<typeof viewer>[0]) {
   const tz = c.req.query("tz") ?? "UTC";
   if (!isValidTimeZone(tz)) fail(400, "invalidTimeZone");
   return tz;
 }
 
 /** Local date (YYYY-MM-DD) and minutes since midnight of an instant in `tz`. */
-function localParts(at: Date, tz: string) {
+export function localParts(at: Date, tz: string) {
   const p = Object.fromEntries(
     new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
       .formatToParts(at)
@@ -60,7 +61,7 @@ function localParts(at: Date, tz: string) {
   return { date: `${p.year}-${p.month}-${p.day}`, minutes: Number(p.hour) * 60 + Number(p.minute) };
 }
 
-const minutesOf = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
+export const minutesOf = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
 
 async function staffAcademy(c: Parameters<typeof viewer>[0], academyId: string) {
   return (await requireStaff(c, academyId)).a;

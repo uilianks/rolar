@@ -258,6 +258,34 @@ function Overview({ a, data, editing, setEditing }: { a: Academy; data: Finance;
               describe={describe((x) => `${t.finance.students(x.students)}, ${t.finance.joinedLeft(x.joined, x.left)}`)}
             />
           </section>
+
+          <section className="card" aria-labelledby="trials-title">
+            <div className="between">
+              <h2 id="trials-title">{t.trials.financeTitle}</h2>
+              <Link to={`/academia/${a.slug}/experimentais`} className="link">
+                {t.trials.nav}
+              </Link>
+            </div>
+            {data.trials.asked ? (
+              <>
+                <div className="tiles">
+                  {[
+                    [t.trials.asked, data.trials.asked],
+                    [t.trials.cameCount, data.trials.came],
+                    [t.trials.joinedCount, data.trials.joined],
+                  ].map(([label, n]) => (
+                    <div className="tile" key={label}>
+                      <span className="num">{n}</span>
+                      <span className="eyebrow">{label}</span>
+                    </div>
+                  ))}
+                </div>
+                <small className="muted">{t.trials.financeText(data.trials.days)}</small>
+              </>
+            ) : (
+              <p className="muted">{t.trials.financeNone(data.trials.days)}</p>
+            )}
+          </section>
         </div>
 
         <div className="stack">

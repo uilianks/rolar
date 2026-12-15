@@ -2,7 +2,7 @@
 // a rail on the left on a tablet lying down and on a computer (app.css decides which). It carries the
 // sections of the academy on screen (lib/academy.ts says which, for someone who runs more than one);
 // without one, only the way in.
-import { Building2, CalendarDays, ChartColumn, Clock, House, Settings, Users, Wallet } from "lucide-react";
+import { Building2, CalendarDays, ChartColumn, Clock, Handshake, House, Settings, Users, Wallet } from "lucide-react";
 import { NavLink, Outlet } from "react-router";
 
 import { useMyAcademy } from "@/lib/academy";
@@ -19,6 +19,8 @@ export function Shell() {
       ? [
           { to: `${base}/sobre`, icon: Building2, label: t.nav.academy },
           { to: `${base}/alunos`, icon: Users, label: t.nav.students },
+          // A phone's bar has no room for it: there, trial classes open from the students' list and the first screen.
+          { to: `${base}/experimentais`, icon: Handshake, label: t.trials.nav, wide: true },
           // With fees a phone's bar would hold six: there the owner opens the timetable from the academy's tab.
           { to: `${base}/horarios`, icon: Clock, label: t.academy.schedule, wide: owner },
           {

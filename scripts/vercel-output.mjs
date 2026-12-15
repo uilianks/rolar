@@ -2,6 +2,7 @@
 //   static/            the web app built by Vite (dist/)
 //   functions/api.func one ESM bundle of the API, so ESM-only packages (better-auth) load as ESM
 //   config.json        security headers; /api/* → the function, files as they are, everything else → the SPA
+//                      (an academy's public page, for link-preview robots only → the function)
 // Vercel's own TypeScript compile emitted CommonJS for the API, which cannot require() better-auth.
 import { build } from "esbuild";
 import { cpSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -20,9 +21,9 @@ await build({
   format: "esm",
   target: "node22",
   sourcemap: "linked",
-  // Production uses Neon; the PGlite driver is development-only. ws's native speed-ups are optional.
+  // Production uses Neon; the PGlite driver is development-only.
   // drizzle-orm/pglite stays external too: bundled, its static import of PGlite would load at start-up.
-  external: ["@electric-sql/pglite", "@electric-sql/pglite/*", "drizzle-orm/pglite", "drizzle-orm/pglite/*", "bufferutil", "utf-8-validate"],
+  external: ["@electric-sql/pglite", "@electric-sql/pglite/*", "drizzle-orm/pglite", "drizzle-orm/pglite/*"],
   // Some bundled CommonJS dependencies call require() for Node built-ins.
   banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
   logLevel: "warning",
@@ -53,6 +54,14 @@ writeFileSync(
           continue: true,
         },
         { src: "^/api(/.*)?$", dest: "/api" },
+        // An academy's public page shared in a chat: the robot that builds the link's preview does not run the
+        // web app, so it is sent to the API, which answers with the page's title and description
+        // (`routed` in server/app.ts). People, and every other robot, get the app below.
+        {
+          src: "^/a/[^/]+/?$",
+          has: [{ type: "header", key: "user-agent", value: ".*(facebookexternalhit|Facebot|WhatsApp|Twitterbot|TelegramBot|LinkedInBot|Slackbot|Discordbot).*" }],
+          dest: "/api",
+        },
         { handle: "filesystem" },
         { src: "^/.*$", dest: "/index.html" },
       ],

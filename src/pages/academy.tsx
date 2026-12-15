@@ -5,7 +5,7 @@
 import { Bell, CalendarPlus, ClockPlus, HandCoins, Search, Settings, UserPlus } from "lucide-react";
 import { Link, useParams } from "react-router";
 
-import { isOwner, isStaff, useAcademy, useClasses, usePendingRollCalls, type Academy } from "@/lib/academy";
+import { isOwner, isStaff, useAcademy, useClasses, usePendingRollCalls, useTrials, type Academy } from "@/lib/academy";
 import { api, errorText } from "@/lib/api";
 import { dayLong, isoWeekday } from "@/lib/format";
 import { useT } from "@/lib/i18n";
@@ -50,6 +50,36 @@ function RollCallsToDo({ a, base }: { a: Academy; base: string }) {
       <ul className="rows">
         {calls.map((c) => (
           <ClassRow key={c.class.id + c.date} c={c.class} to={`${base}/chamada/${c.class.id}/${c.date}`} note={dayLong(c.date)} />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** Visitors who asked for a trial class and still wait for a confirmation. Shown only when there are any. */
+function TrialsToConfirm({ a, base }: { a: Academy; base: string }) {
+  const t = useT();
+  const waiting = useTrials(a.id).data?.filter((r) => r.status === "pending");
+  if (!waiting?.length) return null;
+  return (
+    <section className="card" aria-labelledby="trials-title">
+      <div className="between">
+        <h2 id="trials-title">{t.trials.pendingCard}</h2>
+        <small className="badge badge-alert">{waiting.length}</small>
+      </div>
+      <ul className="rows">
+        {waiting.slice(0, 3).map((r) => (
+          <li key={r.id}>
+            <Link to={`${base}/experimentais`} className="row row-plain">
+              <span className="row-body">
+                <span className="row-title">{r.name}</span>
+                <span className="row-meta">
+                  {r.title} · {t.trials.when(dayLong(r.date), r.startTime)}
+                </span>
+              </span>
+              <small className="badge">{t.trials.status.pending}</small>
+            </Link>
+          </li>
         ))}
       </ul>
     </section>
@@ -173,6 +203,7 @@ function View({ a }: { a: Academy }) {
           <QuickActions a={a} base={base} />
           <div className="split split-upright">
             <div className="stack">
+              <TrialsToConfirm a={a} base={base} />
               <RollCallsToDo a={a} base={base} />
               <Today a={a} base={base} />
             </div>

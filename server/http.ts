@@ -5,9 +5,21 @@ import type { z } from "zod";
 import { messages, validationMessage, type Locale, type Messages } from "../src/shared/i18n";
 import type { Auth } from "./auth";
 import type { Db } from "./db/client";
+import type { Mailer } from "./mail";
 
 export type AppEnv = {
-  Variables: { locale: Locale; db: Db; auth: Auth; userId: string | null; sessionId: string | null; isAdmin: boolean; adminEmails: string[] };
+  Variables: {
+    locale: Locale;
+    db: Db;
+    auth: Auth;
+    userId: string | null;
+    sessionId: string | null;
+    isAdmin: boolean;
+    adminEmails: string[];
+    mail: Mailer;
+    /** The app's own address (https://rolar.app), for links in e-mails and link previews; never taken from the request. */
+    baseUrl: string;
+  };
 };
 
 type Errors = Messages["errors"];
@@ -17,7 +29,7 @@ type ErrorArgs<K extends ErrorKey> = Errors[K] extends (...args: infer A) => str
 /** An API error by dictionary key; the error handler words it in the request's language. */
 export class Failure extends HTTPException {
   constructor(
-    status: 400 | 401 | 403 | 404 | 409 | 423,
+    status: 400 | 401 | 403 | 404 | 409 | 423 | 429,
     public key: ErrorKey,
     public args: unknown[],
   ) {
@@ -30,7 +42,7 @@ export class Failure extends HTTPException {
   }
 }
 
-export function fail<K extends ErrorKey>(status: 400 | 401 | 403 | 404 | 409 | 423, key: K, ...args: ErrorArgs<K>): never {
+export function fail<K extends ErrorKey>(status: 400 | 401 | 403 | 404 | 409 | 423 | 429, key: K, ...args: ErrorArgs<K>): never {
   throw new Failure(status, key, args);
 }
 

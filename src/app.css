@@ -421,16 +421,34 @@ button.link {
   display: grid;
   gap: 20px;
 }
+/* Fields side by side start level: a hint under one of them must not stretch the other. */
 .cols-2 {
   display: grid;
   grid-template-columns: 1fr 1fr;
+  align-items: start;
   gap: 12px;
+}
+/* Side by side where there is room for both, one under the other on a phone: an e-mail needs the width. */
+.cols-fit {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  align-items: start;
+  gap: 20px 12px;
 }
 .field {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   min-width: 0;
+}
+/* A few fields under one name (a contact's name and phone). */
+fieldset.field {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+fieldset.field > legend {
+  margin-bottom: 10px;
 }
 .field-label {
   padding: 0;
@@ -569,6 +587,8 @@ details.more > .form {
 
 .card {
   display: grid;
+  /* Never wider than its place: a wide table inside scrolls instead of pushing the page. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   padding: 16px;
   border: 1px solid var(--line);
@@ -824,6 +844,67 @@ a.tile {
 .chart-label {
   align-self: center;
   overflow: hidden;
+}
+/* One measure over time: the lines of the scale behind, the line of the measure, and a dot for each day. */
+.trend {
+  position: relative;
+  height: 188px;
+}
+.trend-plot {
+  position: absolute;
+  inset: 8px 14px 28px 70px;
+}
+.trend-plot svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.trend-plot polyline {
+  fill: none;
+  stroke: var(--series);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+/* The button is larger than the dot it shows: a finger finds it. */
+.trend-dot {
+  position: absolute;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  translate: -50% 50%;
+  cursor: pointer;
+}
+.trend-dot::before {
+  content: "";
+  position: absolute;
+  inset: 9px;
+  border-radius: 50%;
+  background: var(--series);
+  box-shadow: 0 0 0 2px var(--surface);
+}
+.trend-dot[aria-pressed="true"]::before {
+  inset: 7px;
+  box-shadow:
+    0 0 0 2px var(--surface),
+    0 0 0 4px var(--series);
+}
+.trend-ends {
+  position: absolute;
+  inset: auto 14px 0 70px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 28px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
 }
 .legend {
   display: flex;
@@ -1173,9 +1254,28 @@ a.tile {
   font-size: 13px;
   color: var(--muted);
 }
+/* Short dated lines, each with its mark at the end: a class and whether the student came. */
+.lines {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 14px;
+}
+.lines li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 0;
+}
+.lines li + li {
+  border-top: 1px solid var(--line);
+}
 .facts {
   display: grid;
-  grid-template-columns: auto 1fr;
+  /* A long name wraps instead of squeezing what it names on a phone. */
+  grid-template-columns: fit-content(40%) 1fr;
   gap: 6px 16px;
   margin: 0;
 }
@@ -1667,4 +1767,70 @@ summary {
     max-width: 560px;
     margin: 0 auto;
   }
+}
+
+/* Pages open to anyone (an academy's public page, the list of academies): no menu around them. */
+.public {
+  min-height: 100dvh;
+  padding: 12px 16px 48px;
+}
+.public-head {
+  display: grid;
+  gap: 4px;
+}
+.public-head small {
+  font: 700 13px/1 var(--display);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+.public-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 20px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.public-foot small {
+  margin-left: auto;
+}
+/* A row that says more than a title and a detail (a trial request: class, phone, note): each on its own line. */
+.row-lines {
+  display: grid;
+  gap: 2px;
+  justify-items: start;
+}
+/* The classes a visitor picks from: one per line, the choice on the right. */
+.checklist.slots {
+  grid-template-columns: minmax(0, 1fr);
+}
+.checklist.slots label {
+  grid-template-columns: 1fr auto;
+}
+.slot-day {
+  display: grid;
+  gap: 6px;
+}
+.slot-day > strong::first-letter {
+  text-transform: uppercase;
+}
+/* Out of sight and out of reach, for people; robots fill it in and give themselves away. */
+.trap {
+  position: absolute;
+  left: -9999px;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+.qr {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+}
+.qr img {
+  width: 180px;
+  height: 180px;
+  border-radius: 8px;
+  image-rendering: pixelated;
 }

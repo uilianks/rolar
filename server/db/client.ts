@@ -16,13 +16,12 @@ const LOCAL_NEON_HOST = "db.localtest.me";
 /** Neon when `url` is a postgres:// URL; otherwise PGlite stored in directory `url` (in memory when empty). */
 export async function createDb(url: string | undefined): Promise<DbHandle> {
   if (url?.startsWith("postgres")) {
-    const [{ Pool, neonConfig }, { drizzle }, { migrate }, ws] = await Promise.all([
+    // No WebSocket library: the driver uses the one built into Node 22 and later ("engines" in package.json).
+    const [{ Pool, neonConfig }, { drizzle }, { migrate }] = await Promise.all([
       import("@neondatabase/serverless"),
       import("drizzle-orm/neon-serverless"),
       import("drizzle-orm/neon-serverless/migrator"),
-      import("ws"),
     ]);
-    neonConfig.webSocketConstructor = ws.default;
     if (new URL(url).hostname === LOCAL_NEON_HOST) {
       neonConfig.wsProxy = (host) => `${host}:4444/v2`;
       neonConfig.useSecureWebSocket = false;

@@ -15,9 +15,8 @@ Verificado em 10/2026:
 | EAS Build Free | US$ 0 | ~15 builds Android/mês na nuvem. Também compila localmente no Linux, sem limite. |
 | Google Play | **US$ 25, uma vez** | Conta de desenvolvedor. |
 | Domínio | ~14 €/ano | `rolar.app`, com DNS na Vercel. |
-| Vercel Blob | US$ 0 | Fotos de perfil (~10 KB cada); cabe na cota grátis do Hobby. |
 | ImprovMX | US$ 0 | Reencaminha `contato@rolar.app` para o Gmail. |
-| Cloudflare R2 (fase 2, opcional) | US$ 0 até 10 GB | Para fotos de treino, se o Blob não bastar. |
+| Cloudflare R2 (fase 2, opcional) | US$ 0 até 10 GB | Para fotos de treino, se um dia existirem. |
 
 **Total para lançar: US$ 25 + o domínio.**
 
@@ -46,7 +45,7 @@ impede um fork fechado e pago do projeto.
 ### Fase 0 — Fundação ✅
 - ✅ Repositório público ([uilianks/rolar](https://github.com/uilianks/rolar)), licença AGPL e Expo (web + Android).
 - ✅ Hono em `server/`, Drizzle, Neon (Frankfurt), Better Auth (código por e-mail + Google).
-- ✅ Deploy na Vercel em https://rolar.app. ⏳ Branch de banco no Neon por preview.
+- ✅ Deploy na Vercel em https://rolar.app. ⏳ Branch de banco no Neon por preview; até lá o build de preview não aplica migrações ([05](05-desenvolvimento.md#gestores-e-fichas)).
 - ✅ CI: typecheck, lint, testes com PGlite, build web. ⏳ Backup diário criptografado (workflow pronto, desligado).
 
 ### Fase 1 — MVP (ver doc 01) ✅ na web; beta pendente

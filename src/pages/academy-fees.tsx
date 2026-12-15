@@ -11,7 +11,7 @@ import { check, useT } from "@/lib/i18n";
 import { useSave } from "@/lib/queries";
 import { useToday } from "@/lib/today";
 import { addMonths, PAYMENT_METHODS, paymentInput, planInput, type PaymentMethod } from "@/shared/domain";
-import { StatusBadge } from "@/ui/academy-cards";
+import { FeeReminder, StatusBadge } from "@/ui/academy-cards";
 import { Avatar, Button, Chips, Confirm, Field, Loaded, Page, Stepper } from "@/ui/kit";
 
 const planLabel = (p: Plan, exempt: string) => `${p.name} · ${p.priceCents ? money(p.priceCents) : exempt}`;
@@ -168,7 +168,7 @@ function Panel({ academyId, m, plans }: { academyId: string; m: BillingStudent; 
   );
 }
 
-function StudentFee({ academyId, m, plans }: { academyId: string; m: BillingStudent; plans: Plan[] }) {
+function StudentFee({ academyId, academyName, m, plans }: { academyId: string; academyName: string; m: BillingStudent; plans: Plan[] }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   return (
@@ -180,7 +180,10 @@ function StudentFee({ academyId, m, plans }: { academyId: string; m: BillingStud
             <span className="row-title">{m.name}</span>
             <span className="row-meta">{[m.plan?.name, m.paidThrough ? t.academyCards.paidThrough(monthYear(m.paidThrough)) : null].filter(Boolean).join(" · ") || t.billingStatus.no_plan}</span>
           </span>
-          <StatusBadge status={m.status} />
+          <span className="row-actions">
+            <StatusBadge status={m.status} />
+            <FeeReminder academy={academyName} m={m} />
+          </span>
         </summary>
         {/* Mounted only while open: its history is read then, and its form starts from today's numbers. */}
         {open ? <Panel academyId={academyId} m={m} plans={plans} /> : null}
@@ -288,7 +291,7 @@ function Plans({ academyId, billing }: { academyId: string; billing: Billing }) 
 
 type Filter = "all" | "attention" | "paid" | "exempt" | "no_plan";
 
-function Fees({ academyId }: { academyId: string }) {
+function Fees({ academyId, academyName }: { academyId: string; academyName: string }) {
   const t = useT();
   const billing = useBilling(academyId);
   const [filter, setFilter] = useState<Filter>("all");
@@ -299,44 +302,45 @@ function Fees({ academyId }: { academyId: string }) {
         const count = (f: Filter) => b.students.filter((m) => matches(m, f)).length;
         const shown = b.students.filter((m) => matches(m, filter));
         return (
-          <div className="split">
-            <div className="stack">
-              <Chips
-                label={t.academy.fees}
-                hideLabel
-                value={filter}
-                options={[
-                  { value: "all", label: t.fees.filterAll(b.students.length) },
-                  {
-                    value: "attention",
-                    label: `${t.fees.needsAttention} (${count("attention")})`,
-                  },
-                  {
-                    value: "paid",
-                    label: `${t.billingStatus.paid} (${count("paid")})`,
-                  },
-                  {
-                    value: "exempt",
-                    label: `${t.fees.exemptPlural} (${count("exempt")})`,
-                  },
-                  {
-                    value: "no_plan",
-                    label: `${t.billingStatus.no_plan} (${count("no_plan")})`,
-                  },
-                ]}
-                onChange={setFilter}
-              />
+          <div className="stack">
+            {/* The filters take the whole line; the list and the plans start level below them. */}
+            <Chips
+              label={t.academy.fees}
+              hideLabel
+              value={filter}
+              options={[
+                { value: "all", label: t.fees.filterAll(b.students.length) },
+                {
+                  value: "attention",
+                  label: `${t.fees.needsAttention} (${count("attention")})`,
+                },
+                {
+                  value: "paid",
+                  label: `${t.billingStatus.paid} (${count("paid")})`,
+                },
+                {
+                  value: "exempt",
+                  label: `${t.fees.exemptPlural} (${count("exempt")})`,
+                },
+                {
+                  value: "no_plan",
+                  label: `${t.billingStatus.no_plan} (${count("no_plan")})`,
+                },
+              ]}
+              onChange={setFilter}
+            />
+            <div className="split">
               {shown.length ? (
                 <ul className="rows">
                   {shown.map((m) => (
-                    <StudentFee key={m.id} academyId={academyId} m={m} plans={b.plans} />
+                    <StudentFee key={m.id} academyId={academyId} academyName={academyName} m={m} plans={b.plans} />
                   ))}
                 </ul>
               ) : (
                 <p className="muted">{t.fees.nobody}</p>
               )}
+              <Plans academyId={academyId} billing={b} />
             </div>
-            <Plans academyId={academyId} billing={b} />
           </div>
         );
       }}
@@ -362,7 +366,7 @@ export default function AcademyFees() {
           }
         >
           <p className="muted">{t.fees.intro}</p>
-          <Fees academyId={a.id} />
+          <Fees academyId={a.id} academyName={a.name} />
         </Page>
       )}
     </Loaded>

@@ -184,14 +184,20 @@ Exigida pelo RGPD e pelas lojas. Apagar a conta remove em cascata:
   - **Financeiro**, também só registro e só do dono: `academy_expenses` (descrição, categoria, valor,
     data, fixo por mês até `ends_on`) e `students.left_on` (dia em que a ficha ficou inativa). O resumo
     de 12 meses é calculado a cada pedido, nada fica guardado (ver [05](05-desenvolvimento.md#financeiro));
+  - **Aula experimental**: `trial_requests` (nome, telefone, observação, aula e dia, situação, a ficha
+    quando virou aluno, e um código do remetente para limitar abuso) guarda dados de **quem não tem
+    conta**. Só a equipe da academia vê; a página pública (`academies.trials_open`) não mostra pedidos
+    nem alunos. Apagado 90 dias depois da aula, a menos que vire aluno (ver
+    [05](05-desenvolvimento.md#aula-experimental-e-página-pública));
   - pagamentos, presenças, check-ins e inscrições em eventos entram na exportação de dados (RGPD).
 - **Foto de perfil**: a pessoa enquadra a foto (arrastar e zoom) e o app reduz para 256×256 JPEG
-  (~5–20 KB) antes de enviar; a API confere o tipo pelos primeiros bytes (JPEG/PNG/WebP, até 150 KB). Em
-  produção os bytes ficam no **Vercel Blob privado** (`avatars/<user_id>`); sem credenciais do Blob (dev,
-  testes) ficam na tabela `avatars` (base64), que também serve as fotos antigas até serem trocadas.
+  (~5–20 KB) antes de enviar; a API confere o tipo pelos primeiros bytes (JPEG/PNG/WebP, até 150 KB). Os
+  bytes ficam na tabela `avatars` (base64), que some junto com a conta.
   `profiles.avatar_url` é um caminho versionado (`/api/avatars/:id?v=…`), servido pela API com cache
-  "imutável". **Menores não podem ter foto** (`canHaveAvatar`). Fotos de treino continuam na fase 2.
-- **Peso**: não é coletado. Não havia uso para ele no MVP, e o RGPD manda minimizar os dados.
+  "imutável". **Menores não podem ter foto** (`canHaveAvatar`).
+- **Peso**: de quem tem conta, não é coletado (minimização do RGPD). Dos alunos, o peso e as outras
+  medidas do corpo só são guardados com a autorização registrada na ficha: ver
+  [05 — Gestores e fichas](05-desenvolvimento.md#gestores-e-fichas).
 - **Moderação**: `reports` agrupadas por alvo na fila `/admin/denuncias`; a decisão (sem violação,
   remover conteúdo, remover foto, suspender) avisa quem denunciou e quem foi afetado. Suspensão em
   `user.suspended_at` + `suspension_reason`: a pessoa sai de todos os aparelhos e não consegue entrar.

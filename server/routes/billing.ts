@@ -19,20 +19,21 @@ type Plan = { id: string; name: string; priceCents: number; periodMonths: number
 
 /**
  * Where a student stands this month. Months are "YYYY-MM"; a month is covered by any payment whose range
- * includes it. Unpaid months before this one are late; this month becomes late after the due day.
+ * includes it. Unpaid months before this one are late; this month becomes late after the due day. `owed`
+ * lists the months in open, this one included even before it is late: what a reminder asks for.
  */
 export function billingStatus(plan: Plan | null, payments: { coversFrom: string; months: number }[], today: string, dueDay: number) {
-  if (!plan) return { status: "no_plan" as BillingStatus, paidThrough: null, lateMonths: 0 };
+  if (!plan) return { status: "no_plan" as BillingStatus, paidThrough: null, lateMonths: 0, owed: [] };
   const covered = new Set(payments.flatMap((p) => Array.from({ length: p.months }, (_, i) => addMonths(p.coversFrom, i))));
   const paidThrough = [...covered].sort().at(-1) ?? null;
-  if (plan.priceCents === 0) return { status: "exempt" as BillingStatus, paidThrough, lateMonths: 0 };
+  if (plan.priceCents === 0) return { status: "exempt" as BillingStatus, paidThrough, lateMonths: 0, owed: [] };
   const current = today.slice(0, 7);
-  if (covered.has(current) || (paidThrough && paidThrough > current)) return { status: "paid" as BillingStatus, paidThrough, lateMonths: 0 };
+  if (covered.has(current) || (paidThrough && paidThrough > current)) return { status: "paid" as BillingStatus, paidThrough, lateMonths: 0, owed: [] };
   // Owed: from the month after the last one paid (or this month, if nothing was ever recorded) to now.
   const owed: string[] = [];
   for (let m = paidThrough ? addMonths(paidThrough, 1) : current; m <= current; m = addMonths(m, 1)) owed.push(m);
   const lateMonths = owed.filter((m) => m < current || Number(today.slice(8, 10)) > dueDay).length;
-  return { status: (lateMonths ? "late" : "due") as BillingStatus, paidThrough, lateMonths };
+  return { status: (lateMonths ? "late" : "due") as BillingStatus, paidThrough, lateMonths, owed };
 }
 
 const planColumns = { id: s.membershipPlans.id, name: s.membershipPlans.name, priceCents: s.membershipPlans.priceCents, periodMonths: s.membershipPlans.periodMonths };

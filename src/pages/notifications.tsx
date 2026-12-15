@@ -19,6 +19,8 @@ function destination(n: Notification) {
       return "/termos";
     case "report_resolved":
       return null;
+    case "trial_request":
+      return `/academia/${n.targetId}/experimentais`;
     default:
       return n.targetId ? `/academia/${n.targetId}` : null;
   }

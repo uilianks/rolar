@@ -24,6 +24,7 @@ function ClassForm({ academyId, editing, onDone }: { academyId: string; editing:
       durationMin: 60,
       title: "",
       kind: "gi",
+      trial: true,
     },
   );
   const [problem, setProblem] = useState<string | null>(null);
@@ -71,6 +72,15 @@ function ClassForm({ academyId, editing, onDone }: { academyId: string; editing:
         }))}
         onChange={(kind) => set({ kind })}
       />
+      <label className="toggle">
+        <span>
+          {t.scheduleEdit.trial}
+          <small className="muted" style={{ display: "block" }}>
+            {t.scheduleEdit.trialHint}
+          </small>
+        </span>
+        <input type="checkbox" checked={d.trial} onChange={(e) => set({ trial: e.target.checked })} />
+      </label>
       {problem || save.error || remove.error ? (
         <p className="form-error" role="alert">
           {problem ?? errorText(save.error ?? remove.error)}

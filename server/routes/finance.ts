@@ -1,11 +1,13 @@
-import { and, desc, eq, gte, sql } from "drizzle-orm";
+import { and, desc, eq, gte, lte, sql } from "drizzle-orm";
 import { Hono } from "hono";
 
-import { addMonths, expenseCountsIn, expenseInput } from "../../src/shared/domain";
+import { addMonths, expenseCountsIn, expenseInput, TRIAL_KEPT_DAYS } from "../../src/shared/domain";
 import * as s from "../db/schema";
 import { type AppEnv, body, fail, viewer } from "../http";
 import { requireOwner } from "./academies";
 import { billingStatus } from "./billing";
+import { joinedDay } from "./students";
+import { plusDays } from "./trials";
 
 /**
  * The academy's money at a glance, for its owner: what came in (the payments recorded), what went out
@@ -53,7 +55,7 @@ financeRoutes.get("/academies/:id/finance", async (c) => {
     .from(s.membershipPlans)
     .where(eq(s.membershipPlans.academyId, a.id));
   const students = await db
-    .select({ id: s.students.id, name: s.students.name, planId: s.students.planId, active: s.students.active, leftOn: s.students.leftOn, createdAt: s.students.createdAt })
+    .select({ id: s.students.id, name: s.students.name, planId: s.students.planId, active: s.students.active, leftOn: s.students.leftOn, joinedOn: s.students.joinedOn, createdAt: s.students.createdAt })
     .from(s.students)
     .where(eq(s.students.academyId, a.id));
   // Every payment, not only the year's: whether someone is late depends on all they ever paid.
@@ -79,7 +81,7 @@ financeRoutes.get("/academies/:id/finance", async (c) => {
     .groupBy(month);
 
   const planOf = (id: string | null) => plans.find((p) => p.id === id) ?? null;
-  const joinedOn = (st: { createdAt: Date }) => st.createdAt.toISOString().slice(0, 10);
+  // The day the record says they started, or the day the record was made.
   const perMonth = months.map((m) => {
     const end = `${m}-31`; // compares as text: no day of the month comes after it
     const paid = payments.filter((p) => p.paidOn.slice(0, 7) === m);
@@ -90,8 +92,8 @@ financeRoutes.get("/academies/:id/finance", async (c) => {
       revenueCents: total(paid),
       expenseCents: total(spent),
       payers: new Set(paid.map((p) => p.studentId)).size,
-      students: students.filter((st) => joinedOn(st) <= end && (st.active || (st.leftOn ?? "") > end)).length,
-      joined: students.filter((st) => joinedOn(st).slice(0, 7) === m).length,
+      students: students.filter((st) => joinedDay(st) <= end && (st.active || (st.leftOn ?? "") > end)).length,
+      joined: students.filter((st) => joinedDay(st).slice(0, 7) === m).length,
       left: students.filter((st) => !st.active && st.leftOn?.slice(0, 7) === m).length,
       presences: seen?.presences ?? 0,
       classes: seen?.classes ?? 0,
@@ -109,8 +111,19 @@ financeRoutes.get("/academies/:id/finance", async (c) => {
     .map(({ plan, ...st }) => ({ ...st, cents: st.lateMonths * monthly(plan) }))
     .sort((x, y) => y.cents - x.cents);
 
+  // Trial classes that already happened, as far back as their requests are kept: how many came, how many joined.
+  const [trials] = await db
+    .select({
+      asked: sql<number>`count(*)::int`,
+      came: sql<number>`(count(*) filter (where ${s.trialRequests.status} in ('came', 'joined')))::int`,
+      joined: sql<number>`(count(*) filter (where ${s.trialRequests.status} = 'joined'))::int`,
+    })
+    .from(s.trialRequests)
+    .where(and(eq(s.trialRequests.academyId, a.id), gte(s.trialRequests.date, plusDays(today, -TRIAL_KEPT_DAYS)), lte(s.trialRequests.date, today)));
+
   return c.json({
     months: perMonth,
+    trials: { ...trials, days: TRIAL_KEPT_DAYS },
     expected: { monthlyCents: enrolled.reduce((sum, st) => sum + monthly(st.plan), 0), paying: enrolled.filter((st) => monthly(st.plan) > 0).length },
     late: { cents: late.reduce((sum, st) => sum + st.cents, 0), students: late },
     expenses,

@@ -69,6 +69,21 @@ export function dayLong(date: string) {
   return dateFmt({ weekday: "long", day: "numeric", month: "long" }).format(new Date(`${date}T12:00:00`));
 }
 
+/** "9 de janeiro de 2026" for a "YYYY-MM-DD": a day that may be years back. */
+export function dayFull(date: string) {
+  return dateFmt({ day: "numeric", month: "long", year: "numeric" }).format(new Date(`${date}T12:00:00`));
+}
+
+/** "10/03/26" for a "YYYY-MM-DD": short, for a table or the ends of a chart. */
+export function dayShort(date: string) {
+  return dateFmt({ day: "2-digit", month: "2-digit", year: "2-digit" }).format(new Date(`${date}T12:00:00`));
+}
+
+/** "78,4": a measure, with one decimal at most. */
+export function decimal(n: number) {
+  return new Intl.NumberFormat(msg().intl, { maximumFractionDigits: 1 }).format(n);
+}
+
 /** "há 3 dias" / "3 days ago" (or "ontem", "hoje") for a date or an instant in the past. */
 export function ago(iso: string, now = new Date()) {
   const days = Math.round((startOfDay(now) - startOfDay(new Date(iso.length === 10 ? `${iso}T12:00:00` : iso))) / 86_400_000);

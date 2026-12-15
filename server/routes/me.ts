@@ -187,7 +187,6 @@ me.get("/export", async (c) => {
 me.delete("/", async (c) => {
   const userId = viewer(c);
   const db = c.get("db");
-  await removeAvatar(db, userId);
   await db.delete(s.user).where(eq(s.user.id, userId));
   return c.body(null, 204);
 });

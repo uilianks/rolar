@@ -49,7 +49,7 @@ a mexer em dinheiro. Por isso, primeiro só **controlo manual**:
 | **Planos** | Ex.: "Mensal adulto 45 €", "Kids 35 €", "Trimestral 120 €", "Bolsa". | P |
 | **Estado por aluno** | Em dia, vence em breve ou **em atraso** (com quantos dias). Filtro "em atraso" na lista de membros. | M |
 | **Marcar como pago** | Com forma de pagamento (dinheiro, MB Way, transferência), data e mês de referência. Fica num histórico. | P |
-| **Lembrete ao aluno** | Notificação no app "a sua mensalidade de outubro está em aberto", enviada pelo dono com um toque. | P |
+| **Lembrete ao aluno** | ✅ "Cobrar no WhatsApp": como o aluno não tem conta, o dono toca no botão e o WhatsApp abre com o lembrete escrito (primeiro nome, meses e valor em aberto); é ele quem envia. | P |
 | **Exportar CSV** | Pagamentos do mês para a contabilidade. | P |
 
 Privacidade: só o dono vê os pagamentos. Opcionalmente, o dono dá esse acesso a um "gestor". Cada aluno
@@ -105,7 +105,8 @@ mostra o link; o dinheiro vai direto do aluno para a conta do dono.
    meses.
 3. ⏳ **Prontidão para graduar** + ✅ **alunos sumidos.** Aproveitam a chamada que já existe; quase não têm UI nova.
 4. ✅ **Campeonatos (cadastro manual com link) + resultados + quadro de medalhas.**
-5. ⏳ Aula experimental e página pública da academia, que é o crescimento do app.
+5. ✅ Aula experimental e página pública da academia (`rolar.app/a/<slug>`), que é o crescimento do
+   app: ver [05](05-desenvolvimento.md#aula-experimental-e-página-pública).
 
 Também ⏳: professor por aula, troca pontual de horário, plano de semanas, seguro e termo,
 responsáveis dos menores, painel do dono.

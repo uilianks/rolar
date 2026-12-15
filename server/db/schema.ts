@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import {
   bigint,
   boolean,
+  doublePrecision,
   index,
   integer,
   jsonb,
@@ -19,6 +20,7 @@ import {
   BELTS,
   EVENT_KINDS,
   EXPENSE_CATEGORIES,
+  TRIAL_STATUSES,
   PAYMENT_METHODS,
   REQUESTER_ROLES,
   RESULTS,
@@ -125,6 +127,7 @@ export const techniqueCategoryEnum = pgEnum("technique_category", TECHNIQUE_CATE
 export const techniquePositionEnum = pgEnum("technique_position", TECHNIQUE_POSITIONS);
 export const paymentMethodEnum = pgEnum("payment_method", PAYMENT_METHODS);
 export const expenseCategoryEnum = pgEnum("expense_category", EXPENSE_CATEGORIES);
+export const trialStatusEnum = pgEnum("trial_status", TRIAL_STATUSES);
 
 export const profiles = pgTable(
   "profiles",
@@ -188,6 +191,8 @@ export const academies = pgTable(
     reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
     /** Day of the month a membership fee is due; after it, an unpaid month is late. */
     billingDueDay: integer("billing_due_day").notNull().default(8),
+    /** The owner opened the academy's public page (/a/slug), where visitors ask for a trial class. */
+    trialsOpen: boolean("trials_open").notNull().default(false),
     /** Secret in the academy's printed check-in QR; the owner rotates it if the QR leaks. */
     checkinToken: text("checkin_token").notNull().default(sql`md5(random()::text || clock_timestamp()::text)`),
   },
@@ -306,6 +311,8 @@ export const academyClasses = pgTable(
     durationMin: integer("duration_min").notNull(),
     title: text("title").notNull(),
     kind: sessionKindEnum("kind").notNull(),
+    /** Visitors may ask for a trial class in it. */
+    trial: boolean("trial").notNull().default(true),
     archivedAt: timestamp("archived_at", { withTimezone: true }),
     createdAt: createdAt(),
   },
@@ -507,6 +514,18 @@ export const students = pgTable(
     stripes: integer("stripes").notNull().default(0),
     birthDate: text("birth_date"), // YYYY-MM-DD
     phone: text("phone"),
+    email: text("email"),
+    /** Who to call if something happens in class; for a minor, the guardian. */
+    emergencyName: text("emergency_name"),
+    emergencyPhone: text("emergency_phone"),
+    /** The day they started training here (YYYY-MM-DD), when that is not the day the record was made. */
+    joinedOn: text("joined_on"),
+    /** What the staff need to know about the student. The staff alone see it. */
+    notes: text("notes"),
+    /** The day the student (or the guardian) agreed to the academy keeping health data and body measurements (YYYY-MM-DD). Without it, none is kept. */
+    healthConsentOn: text("health_consent_on"),
+    /** Injuries, allergies, medication: what the staff must know on the mat. Kept only with the consent above. */
+    healthNotes: text("health_notes"),
     planId: text("plan_id").references(() => membershipPlans.id, { onDelete: "set null" }),
     /** False once the student has left: off the roll call and the fees, history kept. */
     active: boolean("active").notNull().default(true),
@@ -542,6 +561,22 @@ export const studentPromotions = pgTable(
     createdAt: createdAt(),
   },
   (t) => [index("student_promotions_student_idx").on(t.studentId)],
+);
+
+/** A student's body on a day; the history shows how it changes. Kept only with the health consent, and erased when it is taken back. */
+export const studentMeasurements = pgTable(
+  "student_measurements",
+  {
+    id: id(),
+    studentId: text("student_id").notNull().references(() => students.id, { onDelete: "cascade" }),
+    measuredOn: text("measured_on").notNull(), // YYYY-MM-DD
+    weightKg: doublePrecision("weight_kg"),
+    heightCm: doublePrecision("height_cm"),
+    muscleKg: doublePrecision("muscle_kg"),
+    fatPct: doublePrecision("fat_pct"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("student_measurements_student_idx").on(t.studentId, t.measuredOn)],
 );
 
 export const eventStudents = pgTable(
@@ -633,3 +668,27 @@ export const featureFlags = pgTable("feature_flags", {
   enabledForAll: boolean("enabled_for_all").notNull().default(false),
   userIds: text("user_ids").array().notNull().default(sql`'{}'::text[]`),
 });
+
+/**
+ * A trial class asked for by a visitor (no account) on an academy's public page. Personal data of someone
+ * who is not a student yet: erased 90 days after the class unless a student's record was made from it.
+ */
+export const trialRequests = pgTable(
+  "trial_requests",
+  {
+    id: id(),
+    academyId: text("academy_id").notNull().references(() => academies.id, { onDelete: "cascade" }),
+    classId: text("class_id").notNull().references(() => academyClasses.id, { onDelete: "cascade" }),
+    date: text("date").notNull(), // YYYY-MM-DD of the class
+    name: text("name").notNull(),
+    phone: text("phone").notNull(),
+    note: text("note"),
+    status: trialStatusEnum("status").notNull().default("pending"),
+    /** The record made from this request; erasing the record erases the request. */
+    studentId: text("student_id").references(() => students.id, { onDelete: "cascade" }),
+    /** Keyed hash of the sender's network address, only to cap how many requests one sender makes. */
+    senderHash: text("sender_hash").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("trial_requests_academy_idx").on(t.academyId, t.date), index("trial_requests_sender_idx").on(t.senderHash, t.createdAt)],
+);

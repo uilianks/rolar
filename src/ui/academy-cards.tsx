@@ -1,13 +1,13 @@
 // The cards on an academy's page, each with its own data: what is coming up, who came most, the
 // medals. Also the rows the other academy screens reuse.
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, MessageCircle } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
 
-import { useEvents, useMedals, useMyAcademies, useRanking, type Academy, type AcademyClass, type AcademyEvent } from "@/lib/academy";
-import { dateFmt, duration } from "@/lib/format";
+import { useEvents, useMedals, useMyAcademies, useRanking, type Academy, type AcademyClass, type AcademyEvent, type BillingStudent } from "@/lib/academy";
+import { dateFmt, duration, money, monthName } from "@/lib/format";
 import { useT } from "@/lib/i18n";
-import type { BillingStatus } from "@/shared/domain";
+import { owedCents, whatsappLink, type BillingStatus } from "@/shared/domain";
 
 import { Chips, Loaded } from "./kit";
 
@@ -21,7 +21,7 @@ export function AcademySwitch({ current, to }: { current: string; to: (slug: str
 }
 
 /** Where the academy is, and its links. */
-export function Location({ a }: { a: Academy }) {
+export function Location({ a }: { a: Pick<Academy, "name" | "address" | "city" | "website" | "instagram"> & { phone?: string | null } }) {
   const t = useT();
   const place = [a.address, a.city].filter(Boolean).join(", ");
   return (
@@ -29,6 +29,11 @@ export function Location({ a }: { a: Academy }) {
       <h2 id="place-title">{t.academy.location}</h2>
       {place ? <p>{place}</p> : null}
       <p className="between" style={{ justifyContent: "flex-start", flexWrap: "wrap" }}>
+        {a.phone ? (
+          <a className="link" href={`tel:${a.phone.replace(/[^+\d]/g, "")}`}>
+            {a.phone}
+          </a>
+        ) : null}
         {place ? (
           <a className="link" href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${a.name}, ${place}`)}`} target="_blank" rel="noreferrer">
             {t.academy.openMap}
@@ -99,6 +104,28 @@ export function EventRow({ event: e, base }: { event: AcademyEvent; base: string
 export function StatusBadge({ status }: { status: BillingStatus }) {
   const t = useT();
   return <small className={`badge${status === "late" ? " badge-alert" : status === "paid" || status === "exempt" ? " badge-ok" : ""}`}>{t.billingStatus[status]}</small>;
+}
+
+/**
+ * For a student with months in open: opens WhatsApp with the reminder written (whose fee, which months,
+ * how much). The app sends nothing: the owner reads it, changes it if they like and sends it themselves.
+ */
+export function FeeReminder({ academy, m }: { academy: string; m: BillingStudent }) {
+  const t = useT();
+  if (!m.plan || !m.owed.length) return null;
+  const [first, last] = [m.owed[0], m.owed[m.owed.length - 1]];
+  const text = t.fees.reminder({
+    academy,
+    name: m.name.split(" ")[0],
+    months: first === last ? monthName(first) : t.fees.monthsRange(monthName(first), monthName(last)),
+    amount: money(owedCents(m.plan, m.owed.length)),
+  });
+  return (
+    <a className="btn btn-ghost btn-small" href={whatsappLink(m.phone, text)} target="_blank" rel="noreferrer" title={text}>
+      <MessageCircle aria-hidden />
+      {t.fees.remind}
+    </a>
+  );
 }
 
 export function UpcomingEvents({ academyId, base }: { academyId: string; base: string }) {
