@@ -4,9 +4,22 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=1920, height=1080" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;800&display=block" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=block" rel="stylesheet" />
     <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
     <style>
+      /* The app's own display face and dark theme (src/app.css), so the video and the screens read as one. */
+      @font-face {
+        font-family: "Barlow Condensed";
+        font-weight: 600;
+        font-display: block;
+        src: url("assets/fonts/barlow-condensed-latin-600-normal.woff2") format("woff2");
+      }
+      @font-face {
+        font-family: "Barlow Condensed";
+        font-weight: 700;
+        font-display: block;
+        src: url("assets/fonts/barlow-condensed-latin-700-normal.woff2") format("woff2");
+      }
       * {
         margin: 0;
         padding: 0;
@@ -17,82 +30,127 @@
         width: 1920px;
         height: 1080px;
         overflow: hidden;
-        background: #0b0b0c;
+        background: #08080a;
       }
       #root {
         position: relative;
         width: 1920px;
         height: 1080px;
+        overflow: hidden;
         font-family: Inter, ui-sans-serif, system-ui, sans-serif;
-        color: #f4f4f5;
-        background: radial-gradient(1200px 700px at 75% 40%, #1d1414 0%, #0b0b0c 60%);
+        color: #f2efe8;
+        background: #08080a;
+      }
+      /* A warm glow behind the devices: the screens are dark too, and need something to stand out from.
+         It follows the devices from one side to the other (the timeline moves its background). */
+      #glow {
+        position: absolute;
+        inset: 0;
+        background: radial-gradient(1150px 760px at 50% 48%, #4a2218 0%, #1b100e 42%, rgba(8, 8, 10, 0) 72%) no-repeat;
+        background-position: 384px 0px;
       }
       .clip {
         position: absolute;
         inset: 0;
       }
       .kicker {
-        font-size: 26px;
+        font-family: "Barlow Condensed", sans-serif;
+        font-size: 34px;
         font-weight: 600;
-        letter-spacing: 0.14em;
+        letter-spacing: 0.16em;
         text-transform: uppercase;
-        color: #ef4444;
+        color: #ff5d45;
+      }
+      .kicker span {
+        margin-right: 0.6em;
+        color: #a09b90;
       }
       .title {
-        font-size: 84px;
-        font-weight: 800;
-        letter-spacing: -0.035em;
-        line-height: 1.02;
+        font-family: "Barlow Condensed", sans-serif;
+        font-size: 108px;
+        font-weight: 700;
+        letter-spacing: 0.005em;
+        line-height: 0.96;
+        text-transform: uppercase;
       }
       .sub {
-        font-size: 34px;
-        line-height: 1.35;
-        color: #a1a1aa;
+        font-size: 33px;
+        line-height: 1.38;
+        color: #b5b0a5;
         font-weight: 400;
       }
       .copy {
         position: absolute;
         left: 120px;
         top: 50%;
-        width: 640px;
+        width: 590px;
         transform: translateY(-50%);
         display: flex;
         flex-direction: column;
         gap: 28px;
       }
+      /* The scenes alternate: devices on the right, then on the left. */
+      .copy.flip {
+        left: 1210px;
+      }
       .bullets {
         display: flex;
         flex-direction: column;
         gap: 16px;
-        font-size: 30px;
-        color: #e4e4e7;
+        font-size: 31px;
+        color: #e6e2d9;
       }
       .bullets div::before {
         content: "";
         display: inline-block;
-        width: 10px;
-        height: 10px;
-        border-radius: 5px;
-        background: #ef4444;
+        width: 11px;
+        height: 11px;
+        background: #ff5d45;
         margin-right: 18px;
         vertical-align: middle;
+      }
+      /* The app's wordmark: the name and a square full stop in the accent colour. */
+      .wordmark {
+        font-family: "Barlow Condensed", sans-serif;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        display: flex;
+        align-items: baseline;
+      }
+      .wordmark i {
+        width: 0.17em;
+        height: 0.17em;
+        margin-left: 0.07em;
+        background: #ff5d45;
+      }
+      #brand {
+        position: absolute;
+        left: 120px;
+        top: 76px;
+        font-size: 44px;
       }
       /* Device frames around the real screenshots. */
       .phone {
         position: absolute;
         width: 380px;
-        height: 822px;
+        height: 790px;
         border-radius: 56px;
         padding: 14px;
-        background: #18181b;
-        box-shadow: 0 0 0 2px #3f3f46, 0 40px 90px rgba(0, 0, 0, 0.6);
+        background: #0d0e11;
+        box-shadow: 0 0 0 2px #5a5e6a, 0 30px 80px rgba(0, 0, 0, 0.85);
+      }
+      /* The smaller phone, beside a browser or in the opening row. */
+      .phone.small {
+        transform: scale(0.82);
+        transform-origin: top left;
       }
       .phone .screen {
         width: 100%;
         height: 100%;
         border-radius: 44px;
         overflow: hidden;
-        background: #fff;
+        background: #101114;
       }
       .phone img,
       .browser img {
@@ -104,12 +162,12 @@
         width: 1040px;
         border-radius: 18px;
         overflow: hidden;
-        background: #fff;
-        box-shadow: 0 0 0 2px #3f3f46, 0 40px 100px rgba(0, 0, 0, 0.65);
+        background: #101114;
+        box-shadow: 0 0 0 2px #454852, 0 40px 100px rgba(0, 0, 0, 0.7);
       }
       .browser .bar {
         height: 40px;
-        background: #e4e4e7;
+        background: #24272e;
         display: flex;
         align-items: center;
         gap: 9px;
@@ -119,7 +177,7 @@
         width: 13px;
         height: 13px;
         border-radius: 7px;
-        background: #a1a1aa;
+        background: #4b4f5a;
       }
       .browser .bar span {
         margin-left: 18px;
@@ -127,9 +185,9 @@
         flex: 1;
         max-width: 420px;
         border-radius: 12px;
-        background: #f4f4f5;
+        background: #15171b;
         font-size: 14px;
-        color: #6f6f78;
+        color: #a09b90;
         display: flex;
         align-items: center;
         padding-left: 14px;
@@ -138,29 +196,11 @@
         height: 650px;
         overflow: hidden;
       }
-      .mark {
-        width: 150px;
-        height: 150px;
-        border-radius: 40px;
-        background: #f4f4f5;
-        color: #0b0b0c;
-        font-size: 96px;
-        font-weight: 800;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-      }
-      .mark {
-        flex-direction: column;
-        line-height: 0.9;
-      }
-      .mark .tip {
-        display: block;
-        width: 34%;
-        height: 8%;
-        border-radius: 6px;
-        background: #ef4444;
-        margin-top: 4%;
+      .icon {
+        width: 132px;
+        height: 132px;
+        border-radius: 32px;
+        box-shadow: 0 0 0 2px #454852, 0 30px 70px rgba(0, 0, 0, 0.6);
       }
       .center {
         position: absolute;
@@ -178,158 +218,174 @@
         height: 64px;
         padding: 0 32px;
         border-radius: 32px;
-        border: 2px solid #3f3f46;
+        border: 2px solid #454852;
         font-size: 30px;
         font-weight: 500;
-        color: #e4e4e7;
+        color: #e6e2d9;
       }
       .tag {
         position: absolute;
         padding: 16px 26px;
-        border-radius: 18px;
-        background: #ef4444;
-        color: #fff;
-        font-size: 28px;
-        font-weight: 600;
-        box-shadow: 0 18px 40px rgba(239, 68, 68, 0.35);
+        border-radius: 14px;
+        background: #ff5d45;
+        color: #17171a;
+        font-family: "Barlow Condensed", sans-serif;
+        font-size: 34px;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        box-shadow: 0 18px 40px rgba(255, 93, 69, 0.3);
       }
     </style>
   </head>
   <body>
-    <div id="root" data-composition-id="main" data-start="0" data-duration="50" data-width="1920" data-height="1080">
-      <!-- Music: synthesized for this video (music/compose.py), 120 BPM so the scene cuts land on beats. -->
-      <audio id="music" src="assets/music.m4a" data-start="0" data-duration="50" data-track-index="1" data-volume="1"></audio>
+    <!-- Silent on purpose: no audio element. -->
+    <div id="root" data-composition-id="main" data-start="0" data-duration="46" data-width="1920" data-height="1080">
+      <div id="glow"></div>
 
-      <!-- 1 · Intro -->
-      <div id="s1" class="clip" data-start="0" data-duration="4.5" data-track-index="0">
-        <div class="center">
-          <div class="mark" id="s1-mark">r<i class="tip"></i></div>
-          <div class="title" id="s1-name" style="font-size: 132px">rolar</div>
-          <div class="sub" id="s1-sub">O diário de treino do jiu-jitsu.</div>
+      <!-- The name stays in the corner through the feature scenes. -->
+      <div id="brand" class="wordmark clip" data-start="4" data-duration="38" data-track-index="1">Rolar<i></i></div>
+
+      <!-- 1 · Opening: the name beside three screens of the app -->
+      <div id="s1" class="clip" data-start="0" data-duration="4" data-track-index="0">
+        <div class="copy" style="width: 800px">
+          <img class="icon" src="assets/icon.png" alt="" />
+          <div class="wordmark" style="font-size: 200px; line-height: 0.9">Rolar<i></i></div>
+          <div class="sub" style="font-size: 38px">A gestão da sua academia de jiu-jitsu.</div>
+        </div>
+        <div class="phone small" id="s1-a" style="left: 960px; top: 330px">
+          <div class="screen"><img src="assets/shots/phone-aluno.png" alt="" /></div>
+        </div>
+        <div class="phone small" id="s1-c" style="left: 1520px; top: 330px">
+          <div class="screen"><img src="assets/shots/phone-mensalidades.png" alt="" /></div>
+        </div>
+        <div class="phone small" id="s1-b" style="left: 1240px; top: 200px">
+          <div class="screen"><img src="assets/shots/phone-inicio.png" alt="" /></div>
         </div>
       </div>
 
-      <!-- 2 · Log a session -->
-      <div id="s2" class="clip" data-start="4.5" data-duration="6" data-track-index="0">
+      <!-- 2 · Home -->
+      <div id="s2" class="clip" data-start="4" data-duration="5.5" data-track-index="0">
         <div class="copy">
-          <div class="kicker">Registrar treino</div>
-          <div class="title">Cada treino, em segundos.</div>
+          <div class="kicker"><span>01</span>Início</div>
+          <div class="title">O dia da academia numa tela.</div>
           <div class="bullets">
-            <div>Gi, no-gi, open mat, competição</div>
-            <div>Rolas, intensidade e técnicas</div>
-            <div>Timer de rounds que preenche tudo</div>
+            <div>Chamadas por fazer</div>
+            <div>Pedidos de aula experimental</div>
+            <div>Próximos eventos e graduações</div>
           </div>
         </div>
-        <div class="phone" id="s2-p1" style="left: 900px; top: 129px">
-          <div class="screen"><img src="assets/shots/phone-registrar.png" alt="" /></div>
+        <div class="browser" id="s2-b" style="left: 780px; top: 195px">
+          <div class="bar"><i></i><i></i><i></i><span>rolar.app · início</span></div>
+          <div class="viewport"><img id="s2-img" data-layout-allow-overflow src="assets/shots/desk-inicio.png" alt="" /></div>
         </div>
-        <div class="phone" id="s2-p2" style="left: 1360px; top: 129px">
-          <div class="screen"><img src="assets/shots/phone-timer.png" alt="" /></div>
-        </div>
-      </div>
-
-      <!-- 3 · Progress -->
-      <div id="s3" class="clip" data-start="10.5" data-duration="6" data-track-index="0">
-        <div class="copy" style="width: 560px">
-          <div class="kicker">Progresso</div>
-          <div class="title">Veja a sua evolução.</div>
-          <div class="sub">Dias no tatame, horas, carga semanal e o equilíbrio entre gi e no-gi.</div>
-        </div>
-        <div class="browser" id="s3-b" style="left: 760px; top: 190px">
-          <div class="bar"><i></i><i></i><i></i><span>rolar.app · progresso</span></div>
-          <div class="viewport"><img src="assets/shots/desk-progresso.png" alt="" /></div>
-        </div>
-        <div class="phone" id="s3-p" style="left: 1520px; top: 260px; transform: scale(0.82); transform-origin: top left">
-          <div class="screen"><img src="assets/shots/phone-progresso.png" alt="" /></div>
+        <div class="phone small" id="s2-p" style="left: 1500px; top: 250px">
+          <div class="screen"><img src="assets/shots/phone-inicio.png" alt="" /></div>
         </div>
       </div>
 
-      <!-- 4 · Social -->
-      <div id="s4" class="clip" data-start="16.5" data-duration="5" data-track-index="0">
+      <!-- 3 · Students -->
+      <div id="s3" class="clip" data-start="9.5" data-duration="5.5" data-track-index="0">
+        <div class="copy flip">
+          <div class="kicker"><span>02</span>Alunos</div>
+          <div class="title">Cada aluno, uma ficha.</div>
+          <div class="sub">Faixa e graus, contatos, presenças, medidas e graduações. O aluno não precisa criar conta.</div>
+        </div>
+        <div class="browser" id="s3-b" style="left: 100px; top: 195px">
+          <div class="bar"><i></i><i></i><i></i><span>rolar.app · alunos</span></div>
+          <div class="viewport"><img id="s3-img" data-layout-allow-overflow src="assets/shots/desk-aluno.png" alt="" /></div>
+        </div>
+        <div class="phone small" id="s3-p" style="left: 820px; top: 250px">
+          <div class="screen"><img src="assets/shots/phone-alunos.png" alt="" /></div>
+        </div>
+      </div>
+
+      <!-- 4 · Roll call -->
+      <div id="s4" class="clip" data-start="15" data-duration="5" data-track-index="0">
         <div class="copy">
-          <div class="kicker">Comunidade</div>
-          <div class="title">Treine junto, mesmo longe.</div>
-          <div class="sub">Siga colegas, dê Oss, comente. Menores ficam sempre protegidos.</div>
+          <div class="kicker"><span>03</span>Chamada</div>
+          <div class="title">Chamada em segundos.</div>
+          <div class="sub">O professor marca quem veio. Ou deixa o aparelho na bancada, e cada aluno confirma a própria presença.</div>
         </div>
-        <div class="phone" id="s4-p" style="left: 1140px; top: 129px">
-          <div class="screen"><img src="assets/shots/phone-feed.png" alt="" /></div>
-        </div>
-        <div class="tag" id="s4-tag" style="left: 1430px; top: 640px">Oss! 👊</div>
-      </div>
-
-      <!-- 5 · Academy for the professor -->
-      <div id="s5" class="clip" data-start="21.5" data-duration="7" data-track-index="0">
-        <div class="copy" style="width: 560px">
-          <div class="kicker">Para o professor</div>
-          <div class="title">A academia num lugar só.</div>
-          <div class="bullets">
-            <div>Horários e mural de avisos</div>
-            <div>Pedidos de entrada e graduações</div>
-            <div>Quem sumiu há duas semanas</div>
-          </div>
-        </div>
-        <div class="browser" id="s5-b" style="left: 760px; top: 190px">
-          <div class="bar"><i></i><i></i><i></i><span>rolar.app · academia</span></div>
-          <div class="viewport"><img id="s5-img" data-layout-allow-overflow src="assets/shots/desk-academia-full.png" alt="" /></div>
-        </div>
-      </div>
-
-      <!-- 6 · Roll call + QR -->
-      <div id="s6" class="clip" data-start="28.5" data-duration="6" data-track-index="0">
-        <div class="copy" style="width: 560px">
-          <div class="kicker">Chamada</div>
-          <div class="title">Check-in por QR.</div>
-          <div class="sub">O aluno lê o QR na entrada, o professor confirma com um toque. O tema da aula vai direto para o diário de cada um.</div>
-        </div>
-        <div class="browser" id="s6-b" style="left: 760px; top: 190px">
+        <div class="browser" id="s4-b" style="left: 780px; top: 195px">
           <div class="bar"><i></i><i></i><i></i><span>rolar.app · chamada</span></div>
-          <div class="viewport"><img src="assets/shots/desk-chamada-qr.png" alt="" /></div>
+          <div class="viewport"><img id="s4-img" data-layout-allow-overflow src="assets/shots/desk-chamada.png" alt="" /></div>
         </div>
-        <div class="phone" id="s6-p" style="left: 1500px; top: 250px; transform: scale(0.82); transform-origin: top left">
-          <div class="screen"><img src="assets/shots/phone-checkin.png" alt="" /></div>
-        </div>
-      </div>
-
-      <!-- 7 · Calendar + competitions -->
-      <div id="s7" class="clip" data-start="34.5" data-duration="5.5" data-track-index="0">
-        <div class="copy" style="width: 560px">
-          <div class="kicker">Calendário</div>
-          <div class="title">Aulas, eventos e campeonatos.</div>
-          <div class="sub">Feriados avisados a todos. Quem vai competir, em que categoria, e o quadro de medalhas.</div>
-        </div>
-        <div class="browser" id="s7-b" style="left: 760px; top: 190px">
-          <div class="bar"><i></i><i></i><i></i><span>rolar.app · calendário</span></div>
-          <div class="viewport"><img src="assets/shots/desk-calendario.png" alt="" /></div>
-        </div>
-        <div class="phone" id="s7-p" style="left: 1500px; top: 250px; transform: scale(0.82); transform-origin: top left">
-          <div class="screen"><img src="assets/shots/phone-campeonato.png" alt="" /></div>
+        <div class="phone small" id="s4-p" style="left: 1500px; top: 250px">
+          <div class="screen"><img src="assets/shots/phone-chamada.png" alt="" /></div>
         </div>
       </div>
 
-      <!-- 8 · Fees -->
-      <div id="s8" class="clip" data-start="40" data-duration="5" data-track-index="0">
-        <div class="copy" style="width: 560px">
-          <div class="kicker">Mensalidades</div>
+      <!-- 5 · Fees -->
+      <div id="s5" class="clip" data-start="20" data-duration="6" data-track-index="0">
+        <div class="copy flip">
+          <div class="kicker"><span>04</span>Mensalidades</div>
           <div class="title">Quem pagou, sem planilha.</div>
-          <div class="sub">Em dia, a vencer ou em atraso. Lembrete no app e CSV para a contabilidade.</div>
+          <div class="sub">Em dia, a vencer ou em atraso. E o lembrete já sai escrito para o WhatsApp.</div>
         </div>
-        <div class="browser" id="s8-b" style="left: 760px; top: 190px">
+        <div class="browser" id="s5-b" style="left: 100px; top: 195px">
           <div class="bar"><i></i><i></i><i></i><span>rolar.app · mensalidades</span></div>
-          <div class="viewport"><img src="assets/shots/desk-mensalidades.png" alt="" /></div>
+          <div class="viewport"><img id="s5-img" data-layout-allow-overflow src="assets/shots/desk-mensalidades.png" alt="" /></div>
+        </div>
+        <div class="tag" id="s5-tag" style="left: 790px; top: 830px">Cobrar no WhatsApp</div>
+      </div>
+
+      <!-- 6 · Finance -->
+      <div id="s6" class="clip" data-start="26" data-duration="5.5" data-track-index="0">
+        <div class="copy">
+          <div class="kicker"><span>05</span>Financeiro</div>
+          <div class="title">Os números da academia.</div>
+          <div class="sub">Receita, gastos e lucro mês a mês. E quantos alunos entraram e saíram.</div>
+        </div>
+        <div class="browser" id="s6-b" style="left: 780px; top: 195px">
+          <div class="bar"><i></i><i></i><i></i><span>rolar.app · financeiro</span></div>
+          <div class="viewport"><img id="s6-img" data-layout-allow-overflow src="assets/shots/desk-financeiro.png" alt="" /></div>
         </div>
       </div>
 
-      <!-- 9 · Outro -->
-      <div id="s9" class="clip" data-start="45" data-duration="5" data-track-index="0">
+      <!-- 7 · Trial classes: the visitor's page, then the request on the staff's side -->
+      <div id="s7" class="clip" data-start="31.5" data-duration="5.5" data-track-index="0">
+        <div class="copy flip">
+          <div class="kicker"><span>06</span>Aula experimental</div>
+          <div class="title">A porta de entrada de novos alunos.</div>
+          <div class="sub">Uma página pública com QR: o visitante escolhe a aula, e o pedido chega a você.</div>
+        </div>
+        <div class="phone" id="s7-p1" style="left: 150px; top: 145px">
+          <div class="screen"><img src="assets/shots/phone-experimental.png" alt="" /></div>
+        </div>
+        <div class="phone" id="s7-p2" style="left: 610px; top: 145px">
+          <div class="screen"><img id="s7-img" data-layout-allow-overflow src="assets/shots/phone-experimentais.png" alt="" /></div>
+        </div>
+        <div class="tag" id="s7-tag" style="left: 500px; top: 96px">Novo pedido</div>
+      </div>
+
+      <!-- 8 · Timetable and calendar -->
+      <div id="s8" class="clip" data-start="37" data-duration="5" data-track-index="0">
+        <div class="copy">
+          <div class="kicker"><span>07</span>Horários e calendário</div>
+          <div class="title">A semana inteira à vista.</div>
+          <div class="sub">Aulas, feriados, seminários, graduações e campeonatos.</div>
+        </div>
+        <div class="browser" id="s8-b" style="left: 780px; top: 195px">
+          <div class="bar"><i></i><i></i><i></i><span>rolar.app · horários</span></div>
+          <div class="viewport"><img id="s8-img" data-layout-allow-overflow src="assets/shots/desk-horarios.png" alt="" /></div>
+        </div>
+        <div class="phone small" id="s8-p" style="left: 1500px; top: 250px">
+          <div class="screen"><img src="assets/shots/phone-calendario.png" alt="" /></div>
+        </div>
+      </div>
+
+      <!-- 9 · Closing -->
+      <div id="s9" class="clip" data-start="42" data-duration="4" data-track-index="0">
         <div class="center">
-          <div class="mark" id="s9-mark" style="width: 120px; height: 120px; font-size: 76px; border-radius: 32px">r<i class="tip"></i></div>
-          <div class="title" id="s9-title">Grátis. Open source. Sem anúncios.</div>
+          <img class="icon" id="s9-icon" src="assets/icon.png" alt="" />
+          <div class="title" id="s9-title">Sua academia, organizada.</div>
           <div style="display: flex; gap: 22px" id="s9-pills">
-            <div class="pill">Web e Android</div>
+            <div class="pill">No celular e no computador</div>
+            <div class="pill">O aluno não precisa de conta</div>
             <div class="pill">Privacidade em primeiro lugar</div>
-            <div class="pill">Mantido por doações</div>
           </div>
-          <div class="sub" id="s9-sub">rolar.app — feito pela comunidade do jiu-jitsu.</div>
+          <div class="wordmark" id="s9-url" style="font-size: 64px; text-transform: none; letter-spacing: 0.02em">rolar.app</div>
         </div>
       </div>
     </div>
@@ -339,39 +395,65 @@
       const tl = gsap.timeline({ paused: true });
       const ease = "power3.out";
 
-      // Enter: copy slides up, devices rise in. Exit: the whole scene fades just before its clip ends.
-      function scene(id, start, dur, devices) {
-        tl.fromTo(`#${id} .copy > *`, { opacity: 0, y: 40 }, { opacity: 1, y: 0, duration: 0.7, stagger: 0.12, ease }, start + 0.15);
+      // Where the glow sits: behind the devices, on the right (1), on the left (-1) or in the middle (0).
+      function glow(dir, at) {
+        tl.to("#glow", { backgroundPosition: `${dir * 384}px 0px`, duration: 1, ease: "power2.inOut" }, at);
+      }
+      // Enter: the devices slide in from their side and the copy from the other. Exit: the scene fades
+      // just before its clip ends. `dir` is 1 with the devices on the right, -1 on the left.
+      function scene(id, start, dur, dir, devices) {
+        glow(dir, start - 0.4);
+        tl.fromTo(`#${id} .copy > *`, { opacity: 0, x: -60 * dir }, { opacity: 1, x: 0, duration: 0.7, stagger: 0.1, ease }, start + 0.15);
         devices.forEach((sel, i) => {
-          tl.fromTo(sel, { opacity: 0, y: 120 }, { opacity: 1, y: 0, duration: 0.9, ease }, start + 0.3 + i * 0.2);
+          tl.fromTo(sel, { opacity: 0, x: 180 * dir }, { opacity: 1, x: 0, duration: 0.9, ease }, start + 0.25 + i * 0.18);
         });
-        tl.to(`#${id}`, { opacity: 0, duration: 0.45, ease: "power2.in" }, start + dur - 0.45);
+        tl.to(`#${id}`, { opacity: 0, duration: 0.4, ease: "power2.in" }, start + dur - 0.4);
+      }
+      // Scrolls a page inside its frame, like someone reading it. `by` is in frame pixels.
+      function scroll(sel, by, at, duration) {
+        tl.fromTo(sel, { y: 0 }, { y: -by, duration, ease: "power1.inOut" }, at);
+      }
+      function tag(sel, at) {
+        tl.fromTo(sel, { opacity: 0, scale: 0.4, rotation: -8 }, { opacity: 1, scale: 1, rotation: -4, duration: 0.6, ease: "back.out(2)" }, at);
       }
 
-      // 1 · Intro
-      tl.fromTo("#s1-mark", { opacity: 0, scale: 0.6 }, { opacity: 1, scale: 1, duration: 0.8, ease: "back.out(1.7)" }, 0.2);
-      tl.fromTo("#s1-name", { opacity: 0, y: 30 }, { opacity: 1, y: 0, duration: 0.7, ease }, 0.6);
-      tl.fromTo("#s1-sub", { opacity: 0, y: 20 }, { opacity: 1, y: 0, duration: 0.7, ease }, 1.0);
-      tl.to("#s1", { opacity: 0, duration: 0.45, ease: "power2.in" }, 4.05);
+      // 1 · Opening: the copy comes in from the left, the three phones rise one after the other.
+      tl.fromTo("#s1 .copy > *", { opacity: 0, x: -60 }, { opacity: 1, x: 0, duration: 0.7, stagger: 0.14, ease }, 0.2);
+      tl.fromTo(["#s1-b", "#s1-a", "#s1-c"], { opacity: 0, y: 220 }, { opacity: 1, y: 0, duration: 1.0, stagger: 0.16, ease }, 0.35);
+      tl.to("#s1", { opacity: 0, duration: 0.4, ease: "power2.in" }, 3.6);
 
-      scene("s2", 4.5, 6, ["#s2-p1", "#s2-p2"]);
-      scene("s3", 10.5, 6, ["#s3-b", "#s3-p"]);
-      scene("s4", 16.5, 5, ["#s4-p"]);
-      tl.fromTo("#s4-tag", { opacity: 0, scale: 0.4, rotation: -8 }, { opacity: 1, scale: 1, rotation: -4, duration: 0.6, ease: "back.out(2)" }, 18.2);
+      tl.fromTo("#brand", { opacity: 0 }, { opacity: 1, duration: 0.6 }, 4.1);
+      tl.to("#brand", { opacity: 0, duration: 0.4 }, 41.6);
 
-      scene("s5", 21.5, 7, ["#s5-b"]);
-      // Scroll the academy page like a visit: from the top to the timetable.
-      tl.fromTo("#s5-img", { y: 0 }, { y: -1150, duration: 4.4, ease: "power1.inOut" }, 23.0);
+      scene("s2", 4, 5.5, 1, ["#s2-b", "#s2-p"]);
+      scroll("#s2-img", 300, 5.8, 3.0);
 
-      scene("s6", 28.5, 6, ["#s6-b", "#s6-p"]);
-      scene("s7", 34.5, 5.5, ["#s7-b", "#s7-p"]);
-      scene("s8", 40, 5, ["#s8-b"]);
+      scene("s3", 9.5, 5.5, -1, ["#s3-b", "#s3-p"]);
+      scroll("#s3-img", 400, 11.3, 3.0);
 
-      // 9 · Outro
-      tl.fromTo("#s9-mark", { opacity: 0, scale: 0.6 }, { opacity: 1, scale: 1, duration: 0.7, ease: "back.out(1.7)" }, 45.2);
-      tl.fromTo("#s9-title", { opacity: 0, y: 30 }, { opacity: 1, y: 0, duration: 0.7, ease }, 45.5);
-      tl.fromTo("#s9-pills > *", { opacity: 0, y: 24 }, { opacity: 1, y: 0, duration: 0.5, stagger: 0.12, ease }, 46.0);
-      tl.fromTo("#s9-sub", { opacity: 0 }, { opacity: 1, duration: 0.6 }, 46.8);
+      scene("s4", 15, 5, 1, ["#s4-b", "#s4-p"]);
+      scroll("#s4-img", 400, 16.5, 2.8);
+
+      scene("s5", 20, 6, -1, ["#s5-b"]);
+      tag("#s5-tag", 21.5);
+      scroll("#s5-img", 520, 21.9, 3.5);
+
+      scene("s6", 26, 5.5, 1, ["#s6-b"]);
+      scroll("#s6-img", 900, 27.6, 3.3);
+
+      scene("s7", 31.5, 5.5, -1, ["#s7-p2", "#s7-p1"]);
+      tag("#s7-tag", 33.0);
+      scroll("#s7-img", 240, 33.8, 2.4);
+
+      scene("s8", 37, 5, 1, ["#s8-b", "#s8-p"]);
+      scroll("#s8-img", 80, 38.6, 2.4);
+
+      // 9 · Closing
+      glow(0, 41.6);
+      tl.fromTo("#s9-icon", { opacity: 0, scale: 0.6 }, { opacity: 1, scale: 1, duration: 0.7, ease: "back.out(1.7)" }, 42.2);
+      tl.fromTo("#s9-title", { opacity: 0, y: 30 }, { opacity: 1, y: 0, duration: 0.7, ease }, 42.5);
+      tl.fromTo("#s9-pills > *", { opacity: 0, y: 24 }, { opacity: 1, y: 0, duration: 0.5, stagger: 0.12, ease }, 43.0);
+      tl.fromTo("#s9-url", { opacity: 0 }, { opacity: 1, duration: 0.6 }, 43.7);
 
       window.__timelines["main"] = tl;
       tl.seek(0);
