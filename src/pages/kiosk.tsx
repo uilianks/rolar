@@ -1,9 +1,10 @@
 // The students' screen, on a device staff handed over for one roll call (the API then answers its session
-// nothing else: server/routes/kiosk.ts). A student types their name, sees their name and belt, and
-// confirms. Staff take the device back with the PIN and land on the sheet of that roll call.
+// nothing else: server/routes/kiosk.ts). A student types their name, or the four digits of their own
+// check-in code, sees their name and belt, and confirms. Staff take the device back with the PIN and
+// land on the sheet of that roll call.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Lock } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Navigate, useNavigate } from "react-router";
 
 import type { Kiosk } from "@/lib/academy";
@@ -33,13 +34,30 @@ function Roll({ students }: { students: Kiosk["students"] }) {
   const [pickedId, setPickedId] = useState<string | null>(null);
   /** The name of who has just confirmed, while the screen says so. */
   const [confirmed, setConfirmed] = useState<string | null>(null);
+  /** Told only to a student who typed their own code, where the owner chose so: a fee of theirs is late. */
+  const [feeLate, setFeeLate] = useState(false);
   const { mutate, reset, error, isPending } = useSave((studentId: string) => api("/kiosk/check-in", { json: { studentId } }));
+  // Four digits are a code, looked up on the server: the codes never come to this screen.
+  const code = /^\d{4}$/.test(typed.trim()) ? typed.trim() : null;
+  const { mutate: lookUp, reset: resetLookUp, error: codeError, isPending: lookingUp } = useMutation({
+    mutationFn: (code: string) => api<{ studentId: string; feeLate: boolean }>("/kiosk/code", { json: { code } }),
+    onSuccess: (found) => {
+      setPickedId(found.studentId);
+      setFeeLate(found.feeLate);
+    },
+  });
   const picked = students.find((s) => s.id === pickedId);
   const startOver = () => {
     setTyped("");
     setPickedId(null);
     setConfirmed(null);
+    setFeeLate(false);
     reset();
+    resetLookUp();
+  };
+  const useCode = (e: FormEvent) => {
+    e.preventDefault();
+    if (code) lookUp(code);
   };
 
   // The screen goes back to the empty search by itself: soon after a confirmation, and after a while with a
@@ -51,12 +69,20 @@ function Roll({ students }: { students: Kiosk["students"] }) {
         setTyped("");
         setPickedId(null);
         setConfirmed(null);
+        setFeeLate(false);
         reset();
+        resetLookUp();
       },
-      confirmed ? 4_000 : 30_000,
+      // A word about a fee takes longer to read than "have a good class".
+      confirmed ? (feeLate ? 10_000 : 4_000) : 30_000,
     );
     return () => clearTimeout(timer);
-  }, [typed, pickedId, confirmed, reset]);
+  }, [typed, pickedId, confirmed, feeLate, reset, resetLookUp]);
+  const feeNotice = feeLate ? (
+    <p className="notice" role="status">
+      {t.kiosk.feeLate}
+    </p>
+  ) : null;
 
   if (confirmed) {
     return (
@@ -66,6 +92,7 @@ function Roll({ students }: { students: Kiosk["students"] }) {
         </span>
         <h1>{t.kiosk.done}</h1>
         <p>{t.kiosk.goodTraining(confirmed.split(/\s+/)[0])}</p>
+        {feeNotice}
         <Button kind="ghost" onClick={startOver}>
           {t.kiosk.next}
         </Button>
@@ -93,6 +120,7 @@ function Roll({ students }: { students: Kiosk["students"] }) {
             <p className="kiosk-ok" role="status">
               <Check aria-hidden /> {t.kiosk.already}
             </p>
+            {feeNotice}
             <Button big onClick={startOver}>
               {t.common.back}
             </Button>
@@ -112,10 +140,10 @@ function Roll({ students }: { students: Kiosk["students"] }) {
   }
 
   // Names only show from the second letter on: the roll is not a list to browse.
-  const found = typed.trim().length >= 2 ? students.filter((s) => matches(s.name, typed)) : null;
+  const found = !code && typed.trim().length >= 2 ? students.filter((s) => matches(s.name, typed)) : null;
   return (
     <>
-      <div className="kiosk-ask">
+      <form className="kiosk-ask" onSubmit={useCode}>
         <h1 id="kiosk-title">{t.kiosk.title}</h1>
         <input
           className="input kiosk-search"
@@ -128,11 +156,25 @@ function Roll({ students }: { students: Kiosk["students"] }) {
           aria-labelledby="kiosk-title"
           placeholder={t.kiosk.search}
           value={typed}
-          onChange={(e) => setTyped(e.target.value)}
+          onChange={(e) => {
+            setTyped(e.target.value);
+            resetLookUp();
+          }}
         />
-      </div>
+        {code ? (
+          <Button type="submit" big busy={lookingUp}>
+            {t.kiosk.useCode}
+          </Button>
+        ) : null}
+      </form>
       <div className="kiosk-found" aria-live="polite">
-        {!found ? (
+        {code ? (
+          codeError ? (
+            <p className="form-error" role="alert">
+              {errorText(codeError)}
+            </p>
+          ) : null
+        ) : !found ? (
           <ol className="kiosk-steps">
             {t.kiosk.steps.map((step) => (
               <li key={step}>{step}</li>

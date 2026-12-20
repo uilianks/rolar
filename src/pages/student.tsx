@@ -8,11 +8,12 @@ import { Link, useParams } from "react-router";
 
 import { isOwner, useAcademy, useStudent, type Academy, type Measurement, type StudentDetail } from "@/lib/academy";
 import { api, errorText } from "@/lib/api";
-import { dayFull, dayLong, dayShort, decimal } from "@/lib/format";
+import { ago, dayFull, dayLong, dayShort, decimal, monthYear } from "@/lib/format";
 import { check, useT } from "@/lib/i18n";
 import { useSave } from "@/lib/queries";
 import { useToday } from "@/lib/today";
-import { bmi, graduationInput, measurementInput, type Belt } from "@/shared/domain";
+import { bmi, frozenIn, graduationInput, isMinor, measurementInput, nextRank, readyToGraduate, type Belt } from "@/shared/domain";
+import { RankMeter } from "@/ui/academy-cards";
 import { Trend } from "@/ui/charts";
 import { BeltBar, Button, Chips, Field, Loaded, Page } from "@/ui/kit";
 import { BeltFields } from "@/ui/profile-fields";
@@ -22,8 +23,10 @@ import { StudentClasses, StudentEvents, StudentFees } from "@/ui/student-history
 function Graduations({ path, student }: { path: string; student: StudentDetail }) {
   const t = useT();
   const today = useToday();
-  const [belt, setBelt] = useState<Belt>(student.belt);
-  const [stripes, setStripes] = useState(student.stripes);
+  // The form starts from the step after the one held: that is the graduation there is to record.
+  const next = nextRank(student.belt, student.stripes, !!student.birthDate && isMinor(Number(student.birthDate.slice(0, 4)))) ?? student;
+  const [belt, setBelt] = useState<Belt>(next.belt);
+  const [stripes, setStripes] = useState(next.stripes);
   const [promotedOn, setPromotedOn] = useState(today);
   const [problem, setProblem] = useState<string | null>(null);
   const add = useSave((input: object) => api(`${path}/promotions`, { json: input }));
@@ -59,7 +62,8 @@ function Graduations({ path, student }: { path: string; student: StudentDetail }
       ) : (
         <p className="muted">{t.students.noGraduations}</p>
       )}
-      <details className="more">
+      {/* Open already for a student with the classes their belt asks for. */}
+      <details className="more" open={student.active && readyToGraduate(student.rank)}>
         <summary>{t.students.addGraduation}</summary>
         <form className="form" onSubmit={submit}>
           <BeltFields
@@ -238,9 +242,11 @@ const phoneLink = (phone: string) => (
   </a>
 );
 
-/** Who the student is and how to reach them: what is on the record, without the form. */
-function Summary({ student }: { student: StudentDetail }) {
+/** Who the student is, how far they are from the next stripe or belt and how to reach them: what is on the record, without the form. */
+function Summary({ student, rulesPage }: { student: StudentDetail; rulesPage: string }) {
   const t = useT();
+  const month = useToday().slice(0, 7);
+  const frozen = student.active && frozenIn(student, month);
   const facts: [string, ReactNode][] = [
     [t.students.birthDate, student.birthDate ? dayFull(student.birthDate) : null],
     [t.students.phone, student.phone ? phoneLink(student.phone) : null],
@@ -262,6 +268,8 @@ function Summary({ student }: { student: StudentDetail }) {
       ) : null,
     ],
     [t.students.joinedOn, dayFull(student.joinedOn ?? student.createdAt.slice(0, 10))],
+    [t.students.checkInCode, student.checkInCode ? <span title={t.students.checkInCodeHint}>{student.checkInCode}</span> : null],
+    [t.students.frozen, frozen && student.frozenFrom ? t.fees.frozenRange(monthYear(student.frozenFrom), student.frozenUntil ? monthYear(student.frozenUntil) : null) : null],
     [t.students.notes, student.notes],
     [t.students.healthNotes, student.healthNotes],
   ];
@@ -273,7 +281,20 @@ function Summary({ student }: { student: StudentDetail }) {
         </strong>
         <BeltBar belt={student.belt} stripes={student.stripes} />
         {student.active ? null : <small className="badge">{student.leftOn ? t.students.leftOn(dayFull(student.leftOn)) : t.students.notTraining}</small>}
+        {frozen ? <small className="badge">{t.students.frozenBadge}</small> : null}
       </div>
+      {student.active ? (
+        <div className="note">
+          <RankMeter belt={student.belt} stripes={student.stripes} progress={student.rank} />
+          <p className="muted">
+            {student.rank.needed ? "" : `${t.graduation.classes(student.rank.classes)} ${t.graduation.inRank}. `}
+            {student.rank.since ? t.graduation.lastGraduation(dayFull(student.rank.since), ago(student.rank.since)) : t.graduation.fromStart}{" "}
+            <Link className="link" to={rulesPage}>
+              {t.graduation.rules}
+            </Link>
+          </p>
+        </div>
+      ) : null}
       <dl className="facts">
         {facts.map(([name, value]) =>
           value ? (
@@ -306,7 +327,7 @@ function Overview({ a, student }: { a: Academy; student: StudentDetail }) {
     >
       <div className="split split-upright">
         <div className="stack">
-          <Summary student={student} />
+          <Summary student={student} rulesPage={`${base}/graduacao`} />
           <StudentClasses attendance={student.attendance} />
           {isOwner(a) ? <StudentFees academyId={a.id} academyName={a.name} studentId={student.id} feesPage={`${base}/mensalidades`} /> : null}
         </div>

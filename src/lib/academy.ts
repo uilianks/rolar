@@ -5,7 +5,7 @@ import { useEffect } from "react";
 import { useParams } from "react-router";
 
 import type { NotificationType } from "../../server/notify";
-import type { AcademyRole, AcademyStatus, Belt, BillingStatus, EventKind, ExpenseCategory, PaymentMethod, RequesterRole, Result, SessionKind, TrialStatus } from "@/shared/domain";
+import type { AcademyRole, AcademyStatus, Belt, BillingStatus, EventKind, ExpenseCategory, Freeze, GraduationRules, PaymentMethod, RankProgress, RequesterRole, Result, SessionKind, TrialStatus } from "@/shared/domain";
 
 import { api } from "./api";
 import { tz, useMe } from "./queries";
@@ -43,8 +43,9 @@ export type Academy = {
 /** The owner and the coaches (accounts). Requests to join come only to the owner. */
 export type StaffMember = Graded & { avatarUrl: string | null; role: AcademyRole; status: "pending" | "active" };
 
-/** A student is a record the staff keep, not an account. */
-export type Student = Graded & {
+/** A student is a record the staff keep, not an account. `frozenFrom`/`frozenUntil`: the membership on hold, month to month ("YYYY-MM"). */
+export type Student = Graded &
+  Freeze & {
   birthDate: string | null;
   phone: string | null;
   email: string | null;
@@ -53,9 +54,16 @@ export type Student = Graded & {
   joinedOn: string | null;
   notes: string | null;
   active: boolean;
+  /** Four digits the student types at the tablet instead of their name. */
+  checkInCode: string | null;
   /** When the record was made (an instant): the day the student started, when the record names none. */
   createdAt: string;
   attendance30d: number;
+  /** The last day they were marked present. */
+  lastSeen: string | null;
+  /** Classes since the last graduation, and what the belt asks for before the next stripe or belt (0: no rule). */
+  rankClasses: number;
+  rankNeeded: number;
 };
 export type Graduation = { id: string; belt: Belt; stripes: number; promotedOn: string };
 /** What was measured on a day; a measure not taken is null. */
@@ -67,7 +75,9 @@ export type StudentAttendance = { weeks: number; total: number; last: string | n
 /** An event the student was listed in, with the division and the result once it is recorded. */
 export type StudentEvent = Pick<AcademyEvent, "id" | "title" | "kind" | "startsAt"> & { category: string | null; result: Result | null };
 /** One record, opened: health data comes only here, and only while the student's consent is on the record. */
-export type StudentDetail = Omit<Student, "attendance30d"> & {
+export type StudentDetail = Omit<Student, "attendance30d" | "lastSeen" | "rankClasses" | "rankNeeded"> & {
+  /** `since`: the day of the graduation the classes are counted from; null when none was recorded here. */
+  rank: RankProgress & { since: string | null };
   leftOn: string | null;
   healthConsentOn: string | null;
   healthNotes: string | null;
@@ -105,9 +115,11 @@ export type Medals = { year: number; total: Record<"gold" | "silver" | "bronze",
 
 export type Plan = { id: string; name: string; priceCents: number; periodMonths: number };
 export type Payment = { id: string; studentId: string; amountCents: number; method: PaymentMethod; paidOn: string; coversFrom: string; months: number; note: string | null };
-/** `owed`: the months in open ("YYYY-MM", oldest first), this month included even before it is late. */
-export type BillingStudent = Graded & { phone: string | null; planId: string | null; plan: Plan | null; lastPayment: Payment | null; status: BillingStatus; paidThrough: string | null; lateMonths: number; owed: string[] };
-export type Billing = { billingDueDay: number; plans: Plan[]; students: BillingStudent[] };
+/** `owed`: the months in open ("YYYY-MM", oldest first), this month included even before it is late. `payerId`: who pays for them, in a family. */
+export type BillingStudent = Graded &
+  Freeze & { phone: string | null; planId: string | null; payerId: string | null; plan: Plan | null; lastPayment: Payment | null; status: BillingStatus; paidThrough: string | null; lateMonths: number; owed: string[] };
+/** `month`: what came in this month, what is still to come before the due day, and what is late. */
+export type Billing = { billingDueDay: number; kioskFeeNotice: boolean; plans: Plan[]; students: BillingStudent[]; month: { receivedCents: number; dueCents: number; lateCents: number } };
 
 export type Expense = { id: string; description: string; category: ExpenseCategory; amountCents: number; spentOn: string; monthly: boolean; endsOn: string | null };
 /** An amount under a name: a plan, a payment method, a kind of expense. Largest first in every list. */
@@ -212,6 +224,7 @@ export const useAcademy = (id: string) => useGet<Academy>(`/academies/${id}`);
 export const useStaff = (id: string) => useGet<StaffMember[]>(`/academies/${id}/staff`);
 export const useStudents = (id: string) => useGet<Student[]>(`/academies/${id}/students`);
 export const useStudent = (id: string, studentId: string | undefined) => useGet<StudentDetail>(`/academies/${id}/students/${studentId}`, !!studentId);
+export const useGraduation = (id: string) => useGet<{ rules: GraduationRules }>(`/academies/${id}/graduation`);
 export const useRanking = (id: string) => useGet<RankingRow[]>(`/academies/${id}/ranking`);
 export const useInactive = (id: string) => useGet<Inactive>(`/academies/${id}/inactive`);
 export const useClasses = (id: string) => useGet<AcademyClass[]>(`/academies/${id}/classes`);
@@ -223,7 +236,8 @@ export const useCalendar = (id: string, from: string, to: string) =>
 export const useEvents = (id: string) => useGet<AcademyEvent[]>(`/academies/${id}/events`);
 export const useEvent = (id: string, eventId: string | undefined) => useGet<AcademyEvent & { attendees: Attendee[] }>(`/academies/${id}/events/${eventId}`, !!eventId);
 export const useMedals = (id: string) => useGet<Medals>(`/academies/${id}/medals`);
-export const useBilling = (id: string) => useGet<Billing>(`/academies/${id}/billing`);
+/** For the owner alone: anyone else passes `enabled` false. */
+export const useBilling = (id: string, enabled = true) => useGet<Billing>(`/academies/${id}/billing`, enabled);
 export const useFinance = (id: string) => useGet<Finance>(`/academies/${id}/finance`);
 export const useTrials = (id: string, enabled = true) => useGet<Trial[]>(`/academies/${id}/trials`, enabled);
 /** Without login: an academy's public page, and the academies that have one. */

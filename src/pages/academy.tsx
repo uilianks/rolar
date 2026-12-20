@@ -1,18 +1,20 @@
 // An academy's first screen. For the people who run it, it is the start of the day: what they register
-// most one tap away, the roll calls still to take, today's classes and what is coming up (what the
+// most one tap away, the roll calls still to take, today's classes, who is ready for the next stripe or
+// belt, the month's fees (for the owner) and what is coming up (what the
 // academy is and how it is going is its own tab, academy-about.tsx). Anyone else sees what the academy
 // is and can ask to join its staff.
 import { Bell, CalendarPlus, ClockPlus, HandCoins, Search, Settings, UserPlus } from "lucide-react";
 import { Link, useParams } from "react-router";
 
-import { isOwner, isStaff, useAcademy, useClasses, usePendingRollCalls, useTrials, type Academy } from "@/lib/academy";
+import { isOwner, isStaff, useAcademy, useBilling, useClasses, usePendingRollCalls, useStudents, useTrials, type Academy } from "@/lib/academy";
 import { api, errorText } from "@/lib/api";
-import { dayLong, isoWeekday } from "@/lib/format";
+import { dayLong, isoWeekday, money, moneyRound } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { useMe, useSave } from "@/lib/queries";
 import { useToday } from "@/lib/today";
-import { AcademySwitch, ClassRow, Location, UpcomingEvents } from "@/ui/academy-cards";
-import { Button, Loaded, Page } from "@/ui/kit";
+import { monthlyCents, readyToGraduate } from "@/shared/domain";
+import { AcademySwitch, ClassRow, FeeReminder, Location, UpcomingEvents } from "@/ui/academy-cards";
+import { Avatar, BeltBar, Button, Loaded, Page, PersonRow } from "@/ui/kit";
 
 /** What gets registered most often, one tap away. */
 function QuickActions({ a, base }: { a: Academy; base: string }) {
@@ -82,6 +84,90 @@ function TrialsToConfirm({ a, base }: { a: Academy; base: string }) {
           </li>
         ))}
       </ul>
+    </section>
+  );
+}
+
+/** Students with the classes their belt asks for before the next stripe or belt. Shown only when there are any. */
+function ReadyToGraduate({ a, base }: { a: Academy; base: string }) {
+  const t = useT();
+  const ready = useStudents(a.id).data?.filter((s) => s.active && readyToGraduate({ classes: s.rankClasses, needed: s.rankNeeded }));
+  if (!ready?.length) return null;
+  return (
+    <section className="card" aria-labelledby="ready-title">
+      <div className="between">
+        <h2 id="ready-title">{t.graduation.readyCard}</h2>
+        <Link to={`${base}/graduacao`} className="link">
+          {t.academy.seeAll}
+        </Link>
+      </div>
+      <ul className="rows">
+        {ready.slice(0, 4).map((s) => (
+          <li key={s.id}>
+            <Link to={`${base}/alunos/${s.id}`} className="row row-person">
+              <Avatar name={s.name} url={null} />
+              <span className="row-body">
+                <span className="row-title">{s.name}</span>
+                <span className="row-meta">{t.graduation.progress(s.rankClasses, s.rankNeeded)}</span>
+                <BeltBar belt={s.belt} stripes={s.stripes} />
+              </span>
+              <small className="badge badge-ok">{t.graduation.graduate}</small>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** The month's fees at a glance, for the owner alone: what came in, what is still to come, what is late and who owes it. */
+function MonthFees({ a, base }: { a: Academy; base: string }) {
+  const t = useT();
+  const billing = useBilling(a.id).data;
+  if (!billing) return null;
+  const late = billing.students.filter((m) => m.status === "late");
+  return (
+    <section className="card" aria-labelledby="month-fees-title">
+      <div className="between">
+        <h2 id="month-fees-title">{t.fees.month}</h2>
+        <Link to={`${base}/mensalidades`} className="link">
+          {t.academy.seeAll}
+        </Link>
+      </div>
+      <div className="tiles tiles-wide">
+        {(
+          [
+            [billing.month.receivedCents, t.fees.received],
+            [billing.month.dueCents, t.fees.toCome],
+            [billing.month.lateCents, t.fees.late],
+          ] as const
+        ).map(([cents, label]) => (
+          <div key={label} className="tile">
+            <span className="num">{moneyRound(cents)}</span>
+            <span className="eyebrow">{label}</span>
+          </div>
+        ))}
+      </div>
+      {late.length ? (
+        <ul className="rows">
+          {late.slice(0, 4).map((m) => {
+            // In a family the reminder goes to whoever pays, with everything the family has in open.
+            const payer = billing.students.find((x) => x.id === m.payerId);
+            const asked = payer ?? m;
+            return (
+              <PersonRow
+                key={m.id}
+                person={{ name: m.name }}
+                meta={[t.finance.lateMonths(m.lateMonths), money(m.lateMonths * monthlyCents(m.plan)), payer ? t.fees.paidBy(payer.name) : null].filter(Boolean).join(" · ")}
+              >
+                <FeeReminder academy={a.name} m={asked} family={billing.students.filter((x) => x.payerId === asked.id)} />
+              </PersonRow>
+            );
+          })}
+        </ul>
+      ) : (
+        <p className="muted">{t.fees.nobodyLate}</p>
+      )}
     </section>
   );
 }
@@ -207,7 +293,12 @@ function View({ a }: { a: Academy }) {
               <RollCallsToDo a={a} base={base} />
               <Today a={a} base={base} />
             </div>
-            <UpcomingEvents academyId={a.id} base={base} />
+            <div className="stack">
+              {/* Fees are the owner's alone. */}
+              {isOwner(a) ? <MonthFees a={a} base={base} /> : null}
+              <ReadyToGraduate a={a} base={base} />
+              <UpcomingEvents academyId={a.id} base={base} />
+            </div>
           </div>
         </>
       ) : (

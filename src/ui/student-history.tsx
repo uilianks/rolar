@@ -76,7 +76,9 @@ function PaymentLine({ p }: { p: Payment }) {
 export function StudentFees({ academyId, academyName, studentId, feesPage }: { academyId: string; academyName: string; studentId: string; feesPage: string }) {
   const t = useT();
   // The overview lists who trains today: someone who left has payments but no standing.
-  const standing = useBilling(academyId).data?.students.find((m) => m.id === studentId);
+  const everyone = useBilling(academyId).data?.students ?? [];
+  const standing = everyone.find((m) => m.id === studentId);
+  const payer = everyone.find((m) => m.id === standing?.payerId);
   const payments = usePayments(academyId, studentId).data;
   const RECENT = 3; // the last quarter at a glance; the rest one tap away
   return (
@@ -89,6 +91,7 @@ export function StudentFees({ academyId, academyName, studentId, feesPage }: { a
             standing.plan ? `${standing.plan.name} · ${standing.plan.priceCents ? money(standing.plan.priceCents) : t.billingStatus.exempt}` : null,
             standing.lateMonths ? t.finance.lateMonths(standing.lateMonths) : null,
             standing.paidThrough ? t.academyCards.paidThrough(monthYear(standing.paidThrough)) : null,
+            payer ? t.fees.paidBy(payer.name) : null,
           ]
             .filter(Boolean)
             .join(" · ")}
@@ -116,7 +119,7 @@ export function StudentFees({ academyId, academyName, studentId, feesPage }: { a
         <p className="muted">{t.fees.noPayments}</p>
       ) : null}
       <div className="row-actions">
-        {standing ? <FeeReminder academy={academyName} m={standing} /> : null}
+        {standing ? <FeeReminder academy={academyName} m={standing} family={everyone.filter((m) => m.payerId === standing.id)} /> : null}
         <Link className="btn btn-ghost btn-small" to={feesPage}>
           {t.fees.record}
         </Link>

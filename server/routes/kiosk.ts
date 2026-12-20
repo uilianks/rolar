@@ -1,22 +1,27 @@
 // The roll call the students take themselves. Staff hand the device over for one class ("liberar"): from
 // then on its session answers nothing but these routes (the gate is in app.ts, the rule in policies.ts)
-// until someone gives the PIN chosen at the hand-over. Each student finds their name and confirms it.
+// until someone gives the PIN chosen at the hand-over. Each student finds their name, or types their own
+// check-in code, and confirms it.
 import { createHmac, timingSafeEqual } from "node:crypto";
 
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import type { Context } from "hono";
 import { Hono } from "hono";
 
-import { kioskCheckInInput, kioskInput, kioskUnlockInput } from "../../src/shared/domain";
+import { kioskCheckInInput, kioskCodeInput, kioskInput, kioskUnlockInput } from "../../src/shared/domain";
 import * as s from "../db/schema";
 import { type AppEnv, body, fail, viewer } from "../http";
 import { requireStaff } from "./academies";
+import { billingStatus } from "./billing";
 import { checkRollCallDate, classColumns, findClass, presentOn } from "./classes";
 
 export const kioskRoutes = new Hono<AppEnv>();
 
 /** Wrong PINs a hand-over takes; the next one ends the session, and staff sign in again. */
 const GUESSES = 5;
+
+/** Codes that belong to nobody a hand-over takes before it stops looking codes up (names still work): trying them all would tell who has a fee late. */
+const CODE_MISSES = 20;
 
 /** Four digits would be found from a plain hash in no time: this one is keyed with the server's secret, and with the session so the same PIN never looks the same twice. */
 const pinHash = (c: Context<AppEnv>, pin: string) => createHmac("sha256", c.get("auth").options.secret).update(`${c.get("sessionId")}:${pin}`).digest("hex");
@@ -30,7 +35,7 @@ kioskRoutes.post("/academies/:id/classes/:classId/kiosk", async (c) => {
   await c
     .get("db")
     .update(s.session)
-    .set({ kioskClassId: k.id, kioskDate: date, kioskPin: pinHash(c, pin), kioskFailures: 0 })
+    .set({ kioskClassId: k.id, kioskDate: date, kioskPin: pinHash(c, pin), kioskFailures: 0, kioskCodeMisses: 0 })
     .where(eq(s.session.id, c.get("sessionId")!));
   return c.body(null, 204);
 });
@@ -63,6 +68,41 @@ kioskRoutes.get("/kiosk", async (c) => {
     .where(and(eq(s.students.academyId, found.class.academyId), eq(s.students.active, true)))
     .orderBy(asc(s.students.name));
   return c.json({ ...found, date: k.date, students });
+});
+
+/**
+ * A student typed their own code instead of their name: who they are, for the screen to ask them to
+ * confirm. Where the owner chose so, it also says whether a fee of theirs is late: only here, to whoever
+ * holds the code, and never how much.
+ */
+kioskRoutes.post("/kiosk/code", async (c) => {
+  const k = await handedOver(c);
+  const { code } = await body(c, kioskCodeInput);
+  const db = c.get("db");
+  const mine = eq(s.session.id, c.get("sessionId")!);
+  // Counted before the code is looked at, like the PIN: codes sent all at once still add up.
+  const [counted] = await db.update(s.session).set({ kioskCodeMisses: sql`${s.session.kioskCodeMisses} + 1` }).where(mine).returning({ misses: s.session.kioskCodeMisses });
+  if (!counted || counted.misses > CODE_MISSES) fail(429, "kioskCodesOff");
+  const [st] = await db
+    .select({ id: s.students.id, planId: s.students.planId, frozenFrom: s.students.frozenFrom, frozenUntil: s.students.frozenUntil, notice: s.academies.kioskFeeNotice, dueDay: s.academies.billingDueDay })
+    .from(s.students)
+    .innerJoin(s.academyClasses, eq(s.academyClasses.academyId, s.students.academyId))
+    .innerJoin(s.academies, eq(s.academies.id, s.students.academyId))
+    .where(and(eq(s.students.checkInCode, code), eq(s.students.active, true), eq(s.academyClasses.id, k.classId)));
+  if (!st) fail(404, "kioskCodeUnknown");
+  // A code that is someone's does not count against the device.
+  await db.update(s.session).set({ kioskCodeMisses: sql`${s.session.kioskCodeMisses} - 1` }).where(mine);
+
+  let feeLate = false;
+  if (st.notice && st.planId) {
+    const [plan] = await db
+      .select({ id: s.membershipPlans.id, name: s.membershipPlans.name, priceCents: s.membershipPlans.priceCents, periodMonths: s.membershipPlans.periodMonths })
+      .from(s.membershipPlans)
+      .where(and(eq(s.membershipPlans.id, st.planId), isNull(s.membershipPlans.archivedAt)));
+    const payments = await db.select({ coversFrom: s.studentPayments.coversFrom, months: s.studentPayments.months }).from(s.studentPayments).where(eq(s.studentPayments.studentId, st.id));
+    feeLate = billingStatus(plan ?? null, payments, new Date().toISOString().slice(0, 10), st.dueDay, st).status === "late";
+  }
+  return c.json({ studentId: st.id, feeLate });
 });
 
 /** A student confirms their own name. */

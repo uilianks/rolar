@@ -176,6 +176,13 @@
       "when": 1797359627796,
       "tag": "0024_clear_lost_avatars",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1797800083986,
+      "tag": "0025_graduation_codes_freeze_family",
+      "breakpoints": true
     }
   ]
 }

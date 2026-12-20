@@ -84,6 +84,11 @@ export function decimal(n: number) {
   return new Intl.NumberFormat(msg().intl, { maximumFractionDigits: 1 }).format(n);
 }
 
+/** "Ana, Rui e Bia" / "Ana, Rui, and Bia". */
+export function listOf(names: string[]) {
+  return new Intl.ListFormat(msg().intl, { type: "conjunction" }).format(names);
+}
+
 /** "há 3 dias" / "3 days ago" (or "ontem", "hoje") for a date or an instant in the past. */
 export function ago(iso: string, now = new Date()) {
   const days = Math.round((startOfDay(now) - startOfDay(new Date(iso.length === 10 ? `${iso}T12:00:00` : iso))) / 86_400_000);

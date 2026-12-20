@@ -1,12 +1,14 @@
+import { randomInt } from "node:crypto";
+
 import { and, asc, desc, eq, gte, inArray, isNull, sql } from "drizzle-orm";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import { z } from "zod";
 
-import { graduationInput, measurementInput, studentInput, type StudentInput } from "../../src/shared/domain";
+import { frozenIn, graduationInput, graduationRules, graduationRulesInput, measurementInput, studentInput, type StudentInput } from "../../src/shared/domain";
 import type { Db } from "../db/client";
 import * as s from "../db/schema";
-import { type AppEnv, body, fail } from "../http";
+import { type AppEnv, body, fail, isUniqueViolation } from "../http";
 import { requireOwner, requireStaff } from "./academies";
 
 /** The academy's students: records kept by its staff. A student has no account and never opens the app. */
@@ -26,6 +28,10 @@ const columns = {
   joinedOn: s.students.joinedOn,
   notes: s.students.notes,
   active: s.students.active,
+  // Whether the membership is on hold is the staff's to know (the student is not "missing"); what is paid is not.
+  frozenFrom: s.students.frozenFrom,
+  frozenUntil: s.students.frozenUntil,
+  checkInCode: s.students.checkInCode,
   createdAt: s.students.createdAt,
 };
 
@@ -64,6 +70,19 @@ const emptied = (i: StudentInput) => ({
 
 const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
 
+// The student is named in full ("students"."id") in these two: in a query on one table Drizzle writes a
+// column as a bare "id", which inside a subquery on a table that has an id of its own means that one.
+/** The day of the graduation the record's rank comes from: the latest on record, "" when none was recorded here. */
+const promotedOn = sql<string>`coalesce((select p.promoted_on from student_promotions p where p.student_id = "students"."id" order by p.promoted_on desc, p.created_at desc limit 1), '')`;
+/** Classes since that graduation: what the rules of graduation count. Every class, for a student never graduated here. */
+const rankClasses = sql<number>`(select count(*)::int from student_attendance x where x.student_id = "students"."id" and x.date > ${promotedOn})`;
+
+/** Classes each belt asks for before the next step: what the staff set, the defaults elsewhere. */
+async function rulesOf(db: Db, academyId: string) {
+  const [{ rules }] = await db.select({ rules: s.academies.graduationRules }).from(s.academies).where(eq(s.academies.id, academyId));
+  return graduationRules(rules);
+}
+
 /** A student of this academy, whether still training there or not. */
 export async function findStudent(c: Context<AppEnv>, academyId: string, studentId: string) {
   const [st] = await c
@@ -75,39 +94,70 @@ export async function findStudent(c: Context<AppEnv>, academyId: string, student
   return st;
 }
 
-/** Everyone on record, with how often each was marked present in the last 30 days. */
+/**
+ * Everyone on record, with how often each was marked present in the last 30 days, when they last came and
+ * how far they are from the next stripe or belt (`rankNeeded` 0: their belt has no rule).
+ */
 studentsRoutes.get("/academies/:id/students", async (c) => {
   const { a } = await requireStaff(c, c.req.param("id"));
-  const rows = await c
-    .get("db")
+  const db = c.get("db");
+  const rows = await db
     .select({
       ...columns,
       attendance30d: sql<number>`(select count(*)::int from student_attendance x where x.student_id = ${s.students.id} and x.date >= ${daysAgo(30)})`,
+      lastSeen: sql<string | null>`(select max(x.date) from student_attendance x where x.student_id = ${s.students.id})`,
+      rankClasses,
     })
     .from(s.students)
     .where(eq(s.students.academyId, a.id))
     .orderBy(asc(s.students.name));
-  return c.json(rows);
+  const rules = await rulesOf(db, a.id);
+  return c.json(rows.map((r) => ({ ...r, rankNeeded: rules[r.belt] })));
+});
+
+/** The classes each belt asks for before the next stripe or belt. */
+studentsRoutes.get("/academies/:id/graduation", async (c) => {
+  const { a } = await requireStaff(c, c.req.param("id"));
+  return c.json({ rules: await rulesOf(c.get("db"), a.id) });
+});
+
+/** The staff set them, like the timetable: it is the coaches who graduate. */
+studentsRoutes.put("/academies/:id/graduation", async (c) => {
+  const { a } = await requireStaff(c, c.req.param("id"));
+  const { rules } = await body(c, graduationRulesInput);
+  await c.get("db").update(s.academies).set({ graduationRules: rules }).where(eq(s.academies.id, a.id));
+  return c.json({ rules });
 });
 
 studentsRoutes.post("/academies/:id/students", async (c) => {
   const { a } = await requireStaff(c, c.req.param("id"));
   const input = await body(c, studentInput);
   const trialId = c.req.query("trial");
-  const st = await c.get("db").transaction(async (tx) => {
-    const [st] = await tx.insert(s.students).values({ ...saved(input), academyId: a.id }).returning(record);
-    // The visitor of a trial class joined: the request points to the record made from it, once.
-    if (trialId) {
-      const linked = await tx
-        .update(s.trialRequests)
-        .set({ status: "joined", studentId: st.id })
-        .where(and(eq(s.trialRequests.id, trialId), eq(s.trialRequests.academyId, a.id), isNull(s.trialRequests.studentId)))
-        .returning({ id: s.trialRequests.id });
-      if (!linked.length) fail(404, "trialNotFound");
+  // The check-in code is four digits picked at random; when someone in the academy already has them
+  // (the index says so), another four are tried.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const st = await c.get("db").transaction(async (tx) => {
+        const [st] = await tx
+          .insert(s.students)
+          .values({ ...saved(input), academyId: a.id, checkInCode: String(randomInt(10_000)).padStart(4, "0") })
+          .returning(record);
+        // The visitor of a trial class joined: the request points to the record made from it, once.
+        if (trialId) {
+          const linked = await tx
+            .update(s.trialRequests)
+            .set({ status: "joined", studentId: st.id })
+            .where(and(eq(s.trialRequests.id, trialId), eq(s.trialRequests.academyId, a.id), isNull(s.trialRequests.studentId)))
+            .returning({ id: s.trialRequests.id });
+          if (!linked.length) fail(404, "trialNotFound");
+        }
+        return st;
+      });
+      return c.json(st, 201);
+    } catch (e) {
+      if (!isUniqueViolation(e) || attempt >= 20) throw e;
     }
-    return st;
-  });
-  return c.json(st, 201);
+  }
 });
 
 /** The day a student started: the one on the record, or the day the record was made. */
@@ -149,8 +199,10 @@ async function attendanceOf(db: Db, st: { id: string; joinedOn: string | null; c
 }
 
 /**
- * The record, opened: its graduations and body measurements, how often the student comes, and the events
- * they were listed in with the result of each, latest first. Fees are not here: they are the owner's (billing).
+ * The record, opened: its graduations and body measurements, how often the student comes, how far they are
+ * from the next stripe or belt (`rank`: classes since the last graduation, against what the belt asks for),
+ * and the events they were listed in with the result of each, latest first. Fees are not here: they are
+ * the owner's (billing).
  */
 studentsRoutes.get("/academies/:id/students/:studentId", async (c) => {
   const { a } = await requireStaff(c, c.req.param("id"));
@@ -174,7 +226,9 @@ studentsRoutes.get("/academies/:id/students/:studentId", async (c) => {
     .innerJoin(s.academyEvents, eq(s.academyEvents.id, s.eventStudents.eventId))
     .where(eq(s.eventStudents.studentId, st.id))
     .orderBy(desc(s.academyEvents.startsAt));
-  return c.json({ ...st, promotions, measurements, attendance: await attendanceOf(c.get("db"), st), events });
+  const [progress] = await c.get("db").select({ classes: rankClasses, since: promotedOn }).from(s.students).where(eq(s.students.id, st.id));
+  const rank = { classes: progress.classes, needed: (await rulesOf(c.get("db"), a.id))[st.belt], since: progress.since || null };
+  return c.json({ ...st, promotions, measurements, attendance: await attendanceOf(c.get("db"), st), events, rank });
 });
 
 studentsRoutes.put("/academies/:id/students/:studentId", async (c) => {
@@ -184,6 +238,8 @@ studentsRoutes.put("/academies/:id/students/:studentId", async (c) => {
   const updated = await c.get("db").transaction(async (tx) => {
     // Consent taken back: the measurements kept under it go with the health notes.
     if (!input.healthConsent) await tx.delete(s.studentMeasurements).where(eq(s.studentMeasurements.studentId, st.id));
+    // Whoever left is off the fees: the students they paid for go back to paying for themselves, for the owner to pick someone else.
+    if (!input.active) await tx.update(s.students).set({ payerId: null }).where(eq(s.students.payerId, st.id));
     const [row] = await tx
       .update(s.students)
       // The day they left is kept for the owner's growth numbers; coming back clears it.
@@ -284,7 +340,7 @@ studentsRoutes.get("/academies/:id/ranking", async (c) => {
 
 /**
  * Active students not marked present for `days` or more (or never), longest absence first. Someone on
- * record for less than `days` is not "missing" yet.
+ * record for less than `days` is not "missing" yet, and neither is one whose membership is on hold.
  */
 studentsRoutes.get("/academies/:id/inactive", async (c) => {
   const { a } = await requireStaff(c, c.req.param("id"));
@@ -298,10 +354,14 @@ studentsRoutes.get("/academies/:id/inactive", async (c) => {
       stripes: s.students.stripes,
       phone: s.students.phone,
       lastSeen: sql<string | null>`(select max(x.date) from student_attendance x where x.student_id = ${s.students.id})`,
+      frozenFrom: s.students.frozenFrom,
+      frozenUntil: s.students.frozenUntil,
     })
     .from(s.students)
     .where(and(eq(s.students.academyId, a.id), eq(s.students.active, true), sql`${s.students.createdAt} < ${new Date(Date.now() - days * 86_400_000)}`));
   const since = daysAgo(days);
-  const missing = rows.filter((r) => !r.lastSeen || r.lastSeen < since).sort((x, y) => (x.lastSeen ?? "").localeCompare(y.lastSeen ?? ""));
+  const missing = rows
+    .filter((r) => (!r.lastSeen || r.lastSeen < since) && !frozenIn(r, today().slice(0, 7)))
+    .sort((x, y) => (x.lastSeen ?? "").localeCompare(y.lastSeen ?? ""));
   return c.json({ days, students: missing });
 });

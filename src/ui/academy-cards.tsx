@@ -5,9 +5,9 @@ import type { ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
 
 import { useEvents, useMedals, useMyAcademies, useRanking, type Academy, type AcademyClass, type AcademyEvent, type BillingStudent } from "@/lib/academy";
-import { dateFmt, duration, money, monthName } from "@/lib/format";
+import { dateFmt, duration, listOf, money, monthName } from "@/lib/format";
 import { useT } from "@/lib/i18n";
-import { owedCents, whatsappLink, type BillingStatus } from "@/shared/domain";
+import { BELT_STRIPES, owedCents, readyToGraduate, whatsappLink, type Belt, type BillingStatus, type RankProgress } from "@/shared/domain";
 
 import { Chips, Loaded } from "./kit";
 
@@ -106,20 +106,44 @@ export function StatusBadge({ status }: { status: BillingStatus }) {
   return <small className={`badge${status === "late" ? " badge-alert" : status === "paid" || status === "exempt" ? " badge-ok" : ""}`}>{t.billingStatus[status]}</small>;
 }
 
+/** How far a student is from the next stripe or belt: classes since the last graduation, against what the belt asks for. Nothing for a belt with no rule. */
+export function RankMeter({ belt, stripes, progress }: { belt: Belt; stripes: number; progress: RankProgress }) {
+  const t = useT();
+  if (!progress.needed) return null;
+  return (
+    <span className="meter">
+      <span>
+        <b>{t.graduation.progress(progress.classes, progress.needed)}</b> {belt !== "black" && stripes >= BELT_STRIPES ? t.graduation.forBelt : t.graduation.forStripe}
+      </span>
+      {readyToGraduate(progress) ? <small className="badge badge-ok">{t.graduation.readyBadge}</small> : null}
+      <progress value={Math.min(progress.classes, progress.needed)} max={progress.needed} />
+    </span>
+  );
+}
+
+/** What settles a student's months in open. */
+const owes = (m: BillingStudent) => (m.plan ? owedCents(m.plan, m.owed.length) : 0);
+
 /**
  * For a student with months in open: opens WhatsApp with the reminder written (whose fee, which months,
  * how much). The app sends nothing: the owner reads it, changes it if they like and sends it themselves.
+ * `family`: the students this one pays for; with any of them in open too, one reminder asks for the total.
+ * A student someone else pays for has no reminder of their own: it goes to whoever pays.
  */
-export function FeeReminder({ academy, m }: { academy: string; m: BillingStudent }) {
+export function FeeReminder({ academy, m, family = [] }: { academy: string; m: BillingStudent; family?: BillingStudent[] }) {
   const t = useT();
-  if (!m.plan || !m.owed.length) return null;
+  const open = [m, ...family].filter((x) => owes(x) > 0);
+  if (m.payerId || !open.length) return null;
   const [first, last] = [m.owed[0], m.owed[m.owed.length - 1]];
-  const text = t.fees.reminder({
-    academy,
-    name: m.name.split(" ")[0],
-    months: first === last ? monthName(first) : t.fees.monthsRange(monthName(first), monthName(last)),
-    amount: money(owedCents(m.plan, m.owed.length)),
-  });
+  const text =
+    open.length === 1 && open[0] === m
+      ? t.fees.reminder({
+          academy,
+          name: m.name.split(" ")[0],
+          months: first === last ? monthName(first) : t.fees.monthsRange(monthName(first), monthName(last)),
+          amount: money(owes(m)),
+        })
+      : t.fees.familyReminder({ academy, names: listOf(open.map((x) => x.name.split(" ")[0])), amount: money(open.reduce((sum, x) => sum + owes(x), 0)) });
   return (
     <a className="btn btn-ghost btn-small" href={whatsappLink(m.phone, text)} target="_blank" rel="noreferrer" title={text}>
       <MessageCircle aria-hidden />

@@ -1,7 +1,7 @@
 import { and, desc, eq, gte, lte, sql } from "drizzle-orm";
 import { Hono } from "hono";
 
-import { addMonths, expenseCountsIn, expenseInput, TRIAL_KEPT_DAYS } from "../../src/shared/domain";
+import { addMonths, expenseCountsIn, expenseInput, frozenIn, monthlyCents as monthly, TRIAL_KEPT_DAYS } from "../../src/shared/domain";
 import * as s from "../db/schema";
 import { type AppEnv, body, fail, viewer } from "../http";
 import { requireOwner } from "./academies";
@@ -55,7 +55,17 @@ financeRoutes.get("/academies/:id/finance", async (c) => {
     .from(s.membershipPlans)
     .where(eq(s.membershipPlans.academyId, a.id));
   const students = await db
-    .select({ id: s.students.id, name: s.students.name, planId: s.students.planId, active: s.students.active, leftOn: s.students.leftOn, joinedOn: s.students.joinedOn, createdAt: s.students.createdAt })
+    .select({
+      id: s.students.id,
+      name: s.students.name,
+      planId: s.students.planId,
+      active: s.students.active,
+      leftOn: s.students.leftOn,
+      joinedOn: s.students.joinedOn,
+      createdAt: s.students.createdAt,
+      frozenFrom: s.students.frozenFrom,
+      frozenUntil: s.students.frozenUntil,
+    })
     .from(s.students)
     .where(eq(s.students.academyId, a.id));
   // Every payment, not only the year's: whether someone is late depends on all they ever paid.
@@ -104,9 +114,10 @@ financeRoutes.get("/academies/:id/finance", async (c) => {
   });
 
   const enrolled = students.filter((st) => st.active).map((st) => ({ ...st, plan: planOf(st.planId) }));
-  const monthly = (plan: { priceCents: number; periodMonths: number } | null) => (plan ? Math.round(plan.priceCents / plan.periodMonths) : 0);
+  // A membership on hold this month brings nothing in.
+  const paying = enrolled.filter((st) => monthly(st.plan) > 0 && !frozenIn(st, today.slice(0, 7)));
   const late = enrolled
-    .map((st) => ({ id: st.id, name: st.name, lateMonths: billingStatus(st.plan, payments.filter((p) => p.studentId === st.id), today, billingDueDay).lateMonths, plan: st.plan }))
+    .map((st) => ({ id: st.id, name: st.name, lateMonths: billingStatus(st.plan, payments.filter((p) => p.studentId === st.id), today, billingDueDay, st).lateMonths, plan: st.plan }))
     .filter((st) => st.lateMonths > 0)
     .map(({ plan, ...st }) => ({ ...st, cents: st.lateMonths * monthly(plan) }))
     .sort((x, y) => y.cents - x.cents);
@@ -124,7 +135,7 @@ financeRoutes.get("/academies/:id/finance", async (c) => {
   return c.json({
     months: perMonth,
     trials: { ...trials, days: TRIAL_KEPT_DAYS },
-    expected: { monthlyCents: enrolled.reduce((sum, st) => sum + monthly(st.plan), 0), paying: enrolled.filter((st) => monthly(st.plan) > 0).length },
+    expected: { monthlyCents: paying.reduce((sum, st) => sum + monthly(st.plan), 0), paying: paying.length },
     late: { cents: late.reduce((sum, st) => sum + st.cents, 0), students: late },
     expenses,
   });

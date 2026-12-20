@@ -181,6 +181,11 @@ Exigida pelo RGPD e pelas lojas. Apagar a conta remove em cascata:
     até `academies.billing_due_day`, em atraso, isento, sem plano). **Só o dono** vê e mexe
     (`canManageBilling`), não os professores. Cada aluno vê só a própria situação. Lembrete no app: no
     máximo um por dia. CSV do mês com `;` e vírgula decimal para o Excel em Portugal;
+  - **Graduação, código, trancamento e família** (migração `0025`): `academies.graduation_rules` (aulas
+    por faixa para o próximo grau), `academies.kiosk_fee_notice`, `students.check_in_code` (4 dígitos,
+    único por academia), `students.frozen_from` / `frozen_until` (meses não cobrados) e
+    `students.payer_id` (a ficha que paga por esta). Ver
+    [05](05-desenvolvimento.md#graduação-código-de-check-in-trancar-e-família);
   - **Financeiro**, também só registro e só do dono: `academy_expenses` (descrição, categoria, valor,
     data, fixo por mês até `ends_on`) e `students.left_on` (dia em que a ficha ficou inativa). O resumo
     de 12 meses é calculado a cada pedido, nada fica guardado (ver [05](05-desenvolvimento.md#financeiro));

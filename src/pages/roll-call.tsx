@@ -3,7 +3,7 @@ import { ChevronLeft, ChevronRight, TabletSmartphone } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 
-import { useRollCall, useTrials, type RollCall } from "@/lib/academy";
+import { isOwner, useAcademy, useBilling, useRollCall, useTrials, type RollCall } from "@/lib/academy";
 import { api, errorText } from "@/lib/api";
 import { addDays, dayLong } from "@/lib/format";
 import { useT } from "@/lib/i18n";
@@ -65,6 +65,9 @@ function Sheet({ id, call }: { id: string; call: RollCall }) {
     setPresent(new Set([...[...present].filter((id) => !synced.includes(id) || server.includes(id)), ...server.filter((id) => !synced.includes(id))]));
   }
   const [topic, setTopic] = useState(call.topic ?? "");
+  // The owner sees who has a fee late as they tick the names; a coach's sheet carries no word of it.
+  const academy = useAcademy(id).data;
+  const fees = useBilling(id, !!academy && isOwner(academy)).data?.students;
   const [q, setQ] = useState("");
   const [cancelling, setCancelling] = useState(false);
   const [handingOver, setHandingOver] = useState(false);
@@ -174,6 +177,7 @@ function Sheet({ id, call }: { id: string; call: RollCall }) {
                       <Avatar name={s.name} url={null} />
                       <span className="row-body">
                         <span className="row-title">{s.name}</span>
+                        {fees?.some((m) => m.id === s.id && m.status === "late") ? <span className="row-meta">{t.billingStatus.late}</span> : null}
                         <BeltBar belt={s.belt} stripes={s.stripes} />
                       </span>
                       <input type="checkbox" checked={present.has(s.id)} onChange={() => toggle(s.id)} />

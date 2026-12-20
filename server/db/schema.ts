@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  type AnyPgColumn,
   bigint,
   boolean,
   doublePrecision,
@@ -28,6 +29,7 @@ import {
   TECHNIQUE_CATEGORIES,
   TECHNIQUE_POSITIONS,
   VISIBILITIES,
+  type Belt,
   type FinishCount,
 } from "../../src/shared/domain";
 
@@ -67,6 +69,8 @@ export const session = pgTable(
     kioskDate: text("kiosk_date"),
     kioskPin: text("kiosk_pin"),
     kioskFailures: integer("kiosk_failures").notNull().default(0),
+    /** Check-in codes typed at that device that belong to nobody: after a few, it takes names only. */
+    kioskCodeMisses: integer("kiosk_code_misses").notNull().default(0),
   },
   (t) => [index("session_user_idx").on(t.userId)],
 );
@@ -195,6 +199,10 @@ export const academies = pgTable(
     trialsOpen: boolean("trials_open").notNull().default(false),
     /** Secret in the academy's printed check-in QR; the owner rotates it if the QR leaks. */
     checkinToken: text("checkin_token").notNull().default(sql`md5(random()::text || clock_timestamp()::text)`),
+    /** Classes in the rank before the next stripe or belt, for the belts the staff set; the others follow the defaults (graduationRules). */
+    graduationRules: jsonb("graduation_rules").$type<Partial<Record<Belt, number>>>(),
+    /** The owner chose that the students' tablet tells a student who checks in with their own code that a fee is late. */
+    kioskFeeNotice: boolean("kiosk_fee_notice").notNull().default(false),
   },
   (t) => [uniqueIndex("academies_slug_idx").on(t.slug), index("academies_status_idx").on(t.status, t.submittedAt)],
 );
@@ -527,6 +535,13 @@ export const students = pgTable(
     /** Injuries, allergies, medication: what the staff must know on the mat. Kept only with the consent above. */
     healthNotes: text("health_notes"),
     planId: text("plan_id").references(() => membershipPlans.id, { onDelete: "set null" }),
+    /** The membership on hold, from a month to another ("YYYY-MM", both included; no end while it is open): not charged, not "missing". */
+    frozenFrom: text("frozen_from"),
+    frozenUntil: text("frozen_until"),
+    /** Who pays this student's fees, in a family: another student of the academy, who is not paid for by anyone. */
+    payerId: text("payer_id").references((): AnyPgColumn => students.id, { onDelete: "set null" }),
+    /** Four digits the student types at the tablet instead of their name; one per student in the academy. */
+    checkInCode: text("check_in_code"),
     /** False once the student has left: off the roll call and the fees, history kept. */
     active: boolean("active").notNull().default(true),
     /** The day they left (YYYY-MM-DD), kept while `active` is false: how many students there were each month comes from it. */
@@ -535,7 +550,11 @@ export const students = pgTable(
     userId: text("user_id").references(() => user.id, { onDelete: "cascade" }),
     createdAt: createdAt(),
   },
-  (t) => [index("students_academy_idx").on(t.academyId, t.name), uniqueIndex("students_academy_user_idx").on(t.academyId, t.userId)],
+  (t) => [
+    index("students_academy_idx").on(t.academyId, t.name),
+    uniqueIndex("students_academy_user_idx").on(t.academyId, t.userId),
+    uniqueIndex("students_academy_code_idx").on(t.academyId, t.checkInCode),
+  ],
 );
 
 export const studentAttendance = pgTable(

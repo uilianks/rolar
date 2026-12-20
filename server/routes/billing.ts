@@ -2,7 +2,7 @@ import { and, asc, desc, eq, gte, isNull, lte } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 
-import { addMonths, type BillingStatus, paymentInput, planInput } from "../../src/shared/domain";
+import { addMonths, type BillingStatus, type Freeze, freezeInput, frozenIn, monthlyCents, paymentInput, planInput } from "../../src/shared/domain";
 import type { Db } from "../db/client";
 import * as s from "../db/schema";
 import { type AppEnv, body, fail, t, viewer } from "../http";
@@ -10,8 +10,9 @@ import { requireOwner } from "./academies";
 import { findStudent } from "./students";
 
 /**
- * Membership fees, as records kept by the owner: plans, which student is on which plan, payments received
- * and who is late. The app never charges anyone. Coaches do not see any of it.
+ * Membership fees, as records kept by the owner: plans, which student is on which plan, payments received,
+ * who is late, memberships on hold and who pays for whom in a family. The app never charges anyone. Coaches
+ * do not see any of it.
  */
 export const billingRoutes = new Hono<AppEnv>();
 
@@ -20,9 +21,11 @@ type Plan = { id: string; name: string; priceCents: number; periodMonths: number
 /**
  * Where a student stands this month. Months are "YYYY-MM"; a month is covered by any payment whose range
  * includes it. Unpaid months before this one are late; this month becomes late after the due day. `owed`
- * lists the months in open, this one included even before it is late: what a reminder asks for.
+ * lists the months in open, this one included even before it is late: what a reminder asks for. A month
+ * the membership is on hold for is never owed; with this month on hold and nothing in open, it is "frozen".
  */
-export function billingStatus(plan: Plan | null, payments: { coversFrom: string; months: number }[], today: string, dueDay: number) {
+// shortcut: a record keeps one hold. A student put on hold twice with no payment in between is asked for the months of the first; give holds their own table if that happens.
+export function billingStatus(plan: Plan | null, payments: { coversFrom: string; months: number }[], today: string, dueDay: number, freeze: Freeze = { frozenFrom: null, frozenUntil: null }) {
   if (!plan) return { status: "no_plan" as BillingStatus, paidThrough: null, lateMonths: 0, owed: [] };
   const covered = new Set(payments.flatMap((p) => Array.from({ length: p.months }, (_, i) => addMonths(p.coversFrom, i))));
   const paidThrough = [...covered].sort().at(-1) ?? null;
@@ -31,7 +34,8 @@ export function billingStatus(plan: Plan | null, payments: { coversFrom: string;
   if (covered.has(current) || (paidThrough && paidThrough > current)) return { status: "paid" as BillingStatus, paidThrough, lateMonths: 0, owed: [] };
   // Owed: from the month after the last one paid (or this month, if nothing was ever recorded) to now.
   const owed: string[] = [];
-  for (let m = paidThrough ? addMonths(paidThrough, 1) : current; m <= current; m = addMonths(m, 1)) owed.push(m);
+  for (let m = paidThrough ? addMonths(paidThrough, 1) : current; m <= current; m = addMonths(m, 1)) if (!frozenIn(freeze, m)) owed.push(m);
+  if (!owed.length) return { status: "frozen" as BillingStatus, paidThrough, lateMonths: 0, owed };
   const lateMonths = owed.filter((m) => m < current || Number(today.slice(8, 10)) > dueDay).length;
   return { status: (lateMonths ? "late" : "due") as BillingStatus, paidThrough, lateMonths, owed };
 }
@@ -98,34 +102,65 @@ billingRoutes.delete("/academies/:id/plans/:planId", async (c) => {
   return c.body(null, 204);
 });
 
+/** The day fees are due, and whether the students' tablet tells a student who typed their own code that a fee is late. */
 billingRoutes.patch("/academies/:id/billing/settings", async (c) => {
   const { a } = await requireOwner(c, c.req.param("id"));
-  const { billingDueDay } = await body(c, z.object({ billingDueDay: z.number().int().min(1).max(28) }));
-  await c.get("db").update(s.academies).set({ billingDueDay }).where(eq(s.academies.id, a.id));
-  return c.json({ billingDueDay });
+  const input = await body(c, z.object({ billingDueDay: z.number().int().min(1).max(28).optional(), kioskFeeNotice: z.boolean().optional() }));
+  if (input.billingDueDay === undefined && input.kioskFeeNotice === undefined) fail(400, "invalidRequest");
+  const [saved] = await c
+    .get("db")
+    .update(s.academies)
+    .set(input)
+    .where(eq(s.academies.id, a.id))
+    .returning({ billingDueDay: s.academies.billingDueDay, kioskFeeNotice: s.academies.kioskFeeNotice });
+  return c.json(saved);
 });
 
-/** Every active student with plan and status; the owner's overview. */
+/**
+ * Every active student with plan and status, and the month's money in three figures: what came in (paid
+ * this month, whoever paid), what is still to come before the due day, and what is late. The owner's overview.
+ */
 billingRoutes.get("/academies/:id/billing", async (c) => {
   const { a } = await requireOwner(c, c.req.param("id"));
   const db = c.get("db");
-  const [{ billingDueDay }] = await db.select({ billingDueDay: s.academies.billingDueDay }).from(s.academies).where(eq(s.academies.id, a.id));
+  const [{ billingDueDay, kioskFeeNotice }] = await db
+    .select({ billingDueDay: s.academies.billingDueDay, kioskFeeNotice: s.academies.kioskFeeNotice })
+    .from(s.academies)
+    .where(eq(s.academies.id, a.id));
   const plans = await plansOf(db, a.id);
   const students = await db
-    .select({ id: s.students.id, name: s.students.name, belt: s.students.belt, stripes: s.students.stripes, phone: s.students.phone, planId: s.students.planId })
+    .select({
+      id: s.students.id,
+      name: s.students.name,
+      belt: s.students.belt,
+      stripes: s.students.stripes,
+      phone: s.students.phone,
+      planId: s.students.planId,
+      frozenFrom: s.students.frozenFrom,
+      frozenUntil: s.students.frozenUntil,
+      payerId: s.students.payerId,
+    })
     .from(s.students)
     .where(and(eq(s.students.academyId, a.id), eq(s.students.active, true)))
     .orderBy(asc(s.students.name));
   const payments = await paymentsOf(db, a.id);
   const day = today();
+  const rows = students.map((st) => {
+    const plan = plans.find((p) => p.id === st.planId) ?? null;
+    const own = payments.filter((p) => p.studentId === st.id);
+    return { ...st, plan, lastPayment: own[0] ?? null, ...billingStatus(plan, own, day, billingDueDay, st) };
+  });
+  const sum = (cents: number[]) => cents.reduce((total, n) => total + n, 0);
   return c.json({
     billingDueDay,
+    kioskFeeNotice,
     plans,
-    students: students.map((st) => {
-      const plan = plans.find((p) => p.id === st.planId) ?? null;
-      const own = payments.filter((p) => p.studentId === st.id);
-      return { ...st, plan, lastPayment: own[0] ?? null, ...billingStatus(plan, own, day, billingDueDay) };
-    }),
+    students: rows,
+    month: {
+      receivedCents: sum(payments.filter((p) => p.paidOn.slice(0, 7) === day.slice(0, 7)).map((p) => p.amountCents)),
+      dueCents: sum(rows.map((m) => (m.owed.length - m.lateMonths) * monthlyCents(m.plan))),
+      lateCents: sum(rows.map((m) => m.lateMonths * monthlyCents(m.plan))),
+    },
   });
 });
 
@@ -136,6 +171,48 @@ billingRoutes.patch("/academies/:id/students/:studentId/plan", async (c) => {
   if (planId && !(await plansOf(db, a.id)).some((p) => p.id === planId)) fail(400, "invalidPlan");
   const st = await findStudent(c, a.id, c.req.param("studentId"));
   await db.update(s.students).set({ planId }).where(eq(s.students.id, st.id));
+  return c.body(null, 204);
+});
+
+/** Puts the membership on hold for some months: they are not charged, and the student is not "missing" meanwhile. */
+billingRoutes.put("/academies/:id/students/:studentId/freeze", async (c) => {
+  const { a } = await requireOwner(c, c.req.param("id"));
+  const { from, until } = await body(c, freezeInput);
+  const st = await findStudent(c, a.id, c.req.param("studentId"));
+  await c.get("db").update(s.students).set({ frozenFrom: from, frozenUntil: until }).where(eq(s.students.id, st.id));
+  return c.body(null, 204);
+});
+
+/** Ends the hold: this month counts again. The months it lasted stay not charged; a hold that had not started yet is dropped. */
+billingRoutes.delete("/academies/:id/students/:studentId/freeze", async (c) => {
+  const { a } = await requireOwner(c, c.req.param("id"));
+  const st = await findStudent(c, a.id, c.req.param("studentId"));
+  const month = today().slice(0, 7);
+  const lasted = !!st.frozenFrom && st.frozenFrom < month;
+  await c
+    .get("db")
+    .update(s.students)
+    .set(lasted ? { frozenUntil: addMonths(month, -1) } : { frozenFrom: null, frozenUntil: null })
+    .where(eq(s.students.id, st.id));
+  return c.body(null, 204);
+});
+
+/**
+ * Who pays a student's fees, in a family: another student of the academy (a parent who trains, the eldest
+ * of the siblings), or nobody else. One level only: whoever pays for others is not paid for by someone.
+ */
+billingRoutes.patch("/academies/:id/students/:studentId/payer", async (c) => {
+  const { a } = await requireOwner(c, c.req.param("id"));
+  const db = c.get("db");
+  const { payerId } = await body(c, z.object({ payerId: z.string().nullable() }));
+  const st = await findStudent(c, a.id, c.req.param("studentId"));
+  if (payerId) {
+    const [payer] = await db.select({ payerId: s.students.payerId }).from(s.students).where(and(eq(s.students.id, payerId), eq(s.students.academyId, a.id)));
+    if (!payer) fail(404, "studentNotFound");
+    const [paysForOthers] = await db.select({ id: s.students.id }).from(s.students).where(eq(s.students.payerId, st.id)).limit(1);
+    if (payerId === st.id || payer.payerId || paysForOthers) fail(400, "invalidPayer");
+  }
+  await db.update(s.students).set({ payerId }).where(eq(s.students.id, st.id));
   return c.body(null, 204);
 });
 

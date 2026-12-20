@@ -272,6 +272,12 @@ export const pt = {
     edit: "Editar",
     editTitle: "Editar ficha",
     record: "Dados do aluno",
+    checkInCode: "Código de check-in",
+    checkInCodeHint: "O aluno digita na bancada, em vez do nome.",
+    lastSeen: (ago: string) => `veio ${ago}`,
+    frozen: "Matrícula trancada",
+    frozenBadge: "trancado",
+    graduation: "Graduação",
     notTraining: "Não treina mais",
     leftOn: (day: string) => `Saiu em ${day}`,
     trains: "Treina na academia",
@@ -286,6 +292,30 @@ export const pt = {
     erase: "Apagar ficha",
     eraseTitle: (name: string) => `Apagar a ficha de ${name}?`,
     eraseText: "As presenças, as graduações, as inscrições em eventos e os pagamentos deste aluno são apagados para sempre. Se ele só saiu da academia, desmarque “Treina na academia”.",
+  },
+
+  // What the next stripe or belt takes, and how far each student is from it.
+  graduation: {
+    title: "Graduação",
+    readyCard: "Prontos para graduar",
+    ready: "Pronto para graduar",
+    readyBadge: "pronto",
+    progress: (classes: number, needed: number) => `${classes} de ${needed} aulas`,
+    classes: (n: number) => (n === 1 ? "1 aula" : `${n} aulas`),
+    forStripe: "para o próximo grau",
+    forBelt: "para a próxima faixa",
+    inRank: "na graduação atual",
+    lastGraduation: (day: string, ago: string) => `Última graduação: ${day} (${ago}).`,
+    fromStart: "Nenhuma graduação registrada aqui: contam todas as aulas.",
+    noRule: "Esta faixa não tem regra de aulas.",
+    graduate: "Graduar",
+    students: "Progresso dos alunos",
+    nobody: "Nenhum aluno ativo numa faixa com regra.",
+    rules: "Regras",
+    rulesHint: "Quantas aulas o aluno precisa ter, desde a última graduação, para o próximo grau (ou para a próxima faixa, depois do 4º grau). 0 = sem regra. O app só avisa: quem gradua é o professor.",
+    kidsBelts: "Faixas infantis",
+    save: "Salvar regras",
+    saved: "Regras salvas.",
   },
 
   academy: {
@@ -365,7 +395,7 @@ export const pt = {
   // The roll call the students take themselves, on a device staff hand over.
   kiosk: {
     handOverTitle: "Chamada pelos alunos",
-    handOverText: "Deixe o aparelho na bancada: cada aluno digita o nome e confirma a presença.",
+    handOverText: "Deixe o aparelho na bancada: cada aluno digita o nome ou o seu código e confirma a presença.",
     onlyToday: "Só dá para liberar na aula de hoje. Esta é de outro dia: marque os alunos aqui mesmo.",
     handOver: "Liberar para os alunos",
     handOverConfirm: "Liberar",
@@ -373,8 +403,10 @@ export const pt = {
     handOverDialogText: "O aparelho fica só na tela de chamada, sem acesso ao resto do app. Para voltar, toque em Encerrar e digite este PIN.",
     pin: "PIN de 4 dígitos",
     title: "Confirme sua presença",
-    search: "Digite seu nome",
-    steps: ["Digite seu nome", "Toque no seu nome na lista", "Confirme sua presença"],
+    search: "Seu nome ou seu código",
+    steps: ["Digite seu nome ou seu código de 4 dígitos", "Toque no seu nome na lista", "Confirme sua presença"],
+    useCode: "Entrar com o código",
+    feeLate: "Há uma mensalidade em aberto. Passe na recepção, por favor.",
     more: "Continue digitando para achar seu nome.",
     notFound: "Não achamos esse nome. Fale com o professor.",
     confirm: "Confirmar presença",
@@ -493,6 +525,27 @@ export const pt = {
     addPlan: "Adicionar plano",
     dueDay: "Dia de vencimento",
     saveDueDay: "Salvar dia de vencimento",
+    month: "Mensalidades do mês",
+    received: "Recebido",
+    toCome: "A vencer",
+    late: "Em atraso",
+    nobodyLate: "Ninguém em atraso.",
+    frozenPlural: "Trancados",
+    freeze: "Trancar matrícula",
+    freezeFrom: "Trancar a partir de (AAAA-MM)",
+    freezeUntil: "Até (AAAA-MM, opcional)",
+    freezeHint: "Os meses trancados não são cobrados, e o aluno não entra nos sumidos. Sem mês final, fica trancado até você destrancar.",
+    unfreeze: "Destrancar",
+    frozenRange: (from: string, until: string | null) => (until ? `Trancado de ${from} a ${until}` : `Trancado desde ${from}`),
+    payer: "Quem paga",
+    payerSelf: "O próprio aluno",
+    payerHint: "Para famílias: escolha quem paga por este aluno. A cobrança no WhatsApp vai para quem paga, com o total da família.",
+    payerLocked: (names: string) => `Paga também por ${names}.`,
+    paidBy: (name: string) => `pago por ${name}`,
+    familyReminder: (r: { academy: string; names: string; amount: string }) =>
+      `Olá! Aqui é da ${r.academy}. As mensalidades de ${r.names}, no total de ${r.amount}, estão em aberto. Qualquer dúvida, é só responder. Obrigado!`,
+    kioskNotice: "Avisar na bancada quem está em atraso",
+    kioskNoticeHint: "Quando o aluno confirma a presença com o próprio código, a tela avisa que há uma mensalidade em aberto e pede para passar na recepção. Não mostra valores, e não aparece para quem entra pelo nome.",
   },
 
   finance: {
@@ -663,6 +716,9 @@ export const pt = {
     kioskTooManyGuesses: "PIN incorreto vezes demais. Entre de novo.",
     noPhoto: "Sem foto",
     expenseNotFound: "Gasto não encontrado",
+    invalidPayer: "Quem paga tem de ser outro aluno, que pague as próprias mensalidades; e quem já paga por alguém não pode ter pagador",
+    kioskCodeUnknown: "Código não encontrado. Confira o número ou digite seu nome.",
+    kioskCodesOff: "Códigos errados demais neste aparelho. Digite seu nome.",
   },
 
   /** Messages of the shared zod schemas (src/shared/domain.ts); the schemas hold the keys. */
@@ -698,6 +754,7 @@ export const pt = {
     amount: "Informe um valor maior que zero",
     measure: "Medida fora do esperado",
     measurementEmpty: "Informe ao menos uma medida",
+    checkInCode: "Código: 4 dígitos",
   },
 
   /** E-mail with the login code (server/auth.ts). */
@@ -838,7 +895,7 @@ export const pt = {
   },
   result: { gold: "Ouro", silver: "Prata", bronze: "Bronze", participated: "Participou" },
   paymentMethod: { cash: "Dinheiro", mbway: "MB Way", transfer: "Transferência", card: "Cartão", other: "Outro" },
-  billingStatus: { paid: "Em dia", due: "A vencer", late: "Em atraso", exempt: "Isento", no_plan: "Sem plano" },
+  billingStatus: { paid: "Em dia", due: "A vencer", late: "Em atraso", exempt: "Isento", no_plan: "Sem plano", frozen: "Trancado" },
 
   /** Monthly payments export (server/routes/billing.ts). */
   paymentsCsv: {

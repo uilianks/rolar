@@ -72,8 +72,13 @@ ao subir.
 
 ### Vídeo de apresentação
 
-`video/` é um projeto [HyperFrames](https://github.com/heygen-com/hyperframes) (HTML + GSAP → MP4). As
-telas em `video/assets/shots/` são do app antigo; o vídeo não foi refeito para o remake.
+`video/` é um projeto [HyperFrames](https://github.com/heygen-com/hyperframes) (HTML + GSAP → MP4): 46 s,
+1920×1080, nove cenas, sem som (a trilha de `video/music/compose.py`, em `video/assets/music.m4a`, ficou
+sem uso). Refeito para o remake em 15/12/2026. As telas em `video/assets/shots/` são do app local com os dados de demonstração
+(`npm run db:seed`), no tema escuro, a 1280×800 (computador, 2x) e 390×844 (celular, 3x); as de página
+inteira foram tiradas com a janela da altura da página, para as barras fixas ficarem no fim. A fonte dos
+títulos e o ícone são os do app. Não há script de captura no repositório: mudou uma tela, tira-se a
+captura de novo.
 
 ```bash
 cd video
@@ -140,7 +145,7 @@ server/                      API Hono
   db/                        schema Drizzle, migrações, cliente Neon|PGlite, seed
 scripts/                     vercel-output.mjs (deploy pela Build Output API), smoke-api.mjs
 tests/                       testes de API, regras de acesso, conversão em fichas e traduções
-video/                       vídeo de apresentação (app antigo)
+video/                       vídeo de apresentação (HyperFrames)
 ```
 
 ## Como as telas são feitas
@@ -248,8 +253,13 @@ video/                       vídeo de apresentação (app antigo)
 
 ## Publicar o remake em produção (ordem)
 
-Em 15/12/2026 `rolar.app` ainda roda o app antigo (ramo `main`); o remake só existe como prévia. A ordem
-importa, porque dois passos apagam coisas que não voltam.
+**Feito em 15/12/2026** (commit `9a82252`): `rolar.app` passou do app antigo para o remake, nesta ordem,
+que importa porque dois passos apagam coisas que não voltam. Ficaram 3 contas (o responsável, um
+professor e uma mantida à mão) e as 13 fichas, 10 delas sem login; o Blob store não existe mais. Dois
+ramos do Neon guardam o banco de antes e se apagam sozinhos em 22/12/2026: `antes-do-remake-2026-12-15`
+(anterior às migrações `0020` a `0024`) e `antes-de-remover-contas-2026-12-15`. O que a prática mostrou:
+a lista do passo 4 só traz sozinha quem é responsável ou professor **ativo**; um professor cadastrado
+como aluno teve de ser acrescentado à mão. E a Vercel só libera "Delete Store" depois de "Empty Store".
 
 1. **Publicar**: juntar `remake` em `main`. O build aplica as migrações pendentes; a `0020` refaz as
    fichas a partir das contas como elas estiverem nesse momento.
@@ -273,7 +283,8 @@ importa, porque dois passos apagam coisas que não voltam.
 ## Início e aba Academia
 
 - **Início** (`/academia/:id`, `pages/academy.tsx`): ações rápidas (novo aluno, nova aula, novo evento
-  e, para o responsável, registrar pagamento), chamadas por fazer, aulas de hoje e próximos eventos.
+  e, para o responsável, registrar pagamento), chamadas por fazer, aulas de hoje, as mensalidades do mês
+  (só o responsável), quem está pronto para graduar e próximos eventos.
   "Nova aula" abre os horários já no formulário (`?nova`).
 - **Academia** (`/academia/:id/sobre`, `pages/academy-about.tsx`): alunos ativos, presentes hoje
   (`GET /academies/:id/attendance/today`, cada aluno uma vez), aulas na semana, equipe, ranking do mês,
@@ -318,8 +329,8 @@ O tablet fica na bancada e os próprios alunos confirmam a presença antes da au
 
 - **Como funciona**: na chamada de uma aula de hoje, o professor toca em "Liberar para os alunos" e
   escolhe um PIN de 4 dígitos. O aparelho passa para `/chamada` (`src/pages/kiosk.tsx`): o aluno digita
-  o nome (a partir de 2 letras, sem precisar de acento, pelo começo de qualquer palavra do nome), vê o
-  nome e a faixa e confirma. A presença vai para `student_attendance`, a mesma tabela da chamada do
+  o nome (a partir de 2 letras, sem precisar de acento, pelo começo de qualquer palavra do nome) ou o
+  seu código de 4 dígitos, vê o nome e a faixa e confirma. A presença vai para `student_attendance`, a mesma tabela da chamada do
   professor. "Encerrar" com o PIN devolve o aparelho, já na folha daquela chamada.
 - **A trava é do servidor**: a liberação fica gravada na sessão (`session.kiosk_*`, migração
   `0018_kiosk.sql`). Enquanto durar, `server/app.ts` responde 423 a tudo o que aquela sessão pedir fora
@@ -337,6 +348,43 @@ O tablet fica na bancada e os próprios alunos confirmam a presença antes da au
 - **Limites conhecidos**: um aluno pode confirmar o nome de outro, como numa lista de papel (o
   professor revê a folha); uma liberação esquecida de uma aula para a seguinte, no mesmo dia, continua
   aceitando nomes na primeira.
+
+## Graduação, código de check-in, trancar e família
+
+Feito e publicado em 20/12/2026 (migração `0025_graduation_codes_freeze_family.sql`, aplicada pelo
+build de `main`). A migração só acrescenta colunas e um índice: voltar atrás é publicar o commit
+anterior, que ignora as colunas novas.
+
+- **Regras de graduação** (`/academia/:id/graduacao`, `pages/graduation.tsx`): um número por faixa, as
+  aulas desde a última graduação que o aluno precisa para o próximo grau (ou a próxima faixa, depois do
+  4º grau). Fica em `academies.graduation_rules`; o que a academia não mexeu vale o padrão de
+  `graduationRules` em `shared/domain.ts` (branca 40, azul 60, roxa 70, marrom 80, infantis 20, preta 0 =
+  sem regra). A equipe toda edita. O progresso conta as presenças com data **depois** da última
+  graduação registrada (todas, quando não há nenhuma): está na lista de alunos, na ficha e no cartão
+  "Prontos para graduar" do Início. O app só avisa; graduar continua sendo o formulário da ficha, que já
+  abre no próximo grau (`nextRank`).
+- **Mensalidades do mês** (Início, só o responsável): recebido no mês, a vencer e em atraso, com a lista
+  de quem está em atraso e a cobrança no WhatsApp. Vem de `month` em `GET /academies/:id/billing`.
+- **Código de check-in**: cada ficha tem 4 dígitos (`students.check_in_code`, único por academia,
+  sorteado ao criar; a migração dá um a cada ficha que já existe). A ficha mostra o código. Na bancada o
+  aluno digita o código em vez do nome (`POST /kiosk/code`); a tela do aluno continua sem receber códigos.
+  Vinte códigos errados numa liberação e o aparelho só aceita nomes até ser liberado de novo.
+- **Aviso de atraso na bancada**: desligado por padrão (`academies.kiosk_fee_notice`, na página de
+  Mensalidades). Ligado, quem confirma a presença com o próprio código e está em atraso vê "há uma
+  mensalidade em aberto, passe na recepção": sem valores, e nunca para quem entrou pelo nome, que
+  pode ser de outro. Na folha de chamada, só o responsável vê "Em atraso" ao lado do nome.
+- **Trancar matrícula** (Mensalidades, só o responsável): `students.frozen_from` e `frozen_until`
+  (`AAAA-MM`; sem fim = até destrancar). Mês trancado não é cobrado (`billingStatus`), o aluno não entra
+  nos sumidos nem na receita prevista, e continua na chamada. Destrancar encerra no mês anterior, para os
+  meses que já passaram continuarem sem cobrança. Uma ficha guarda um trancamento só: trancar de novo
+  substitui o anterior.
+- **Família**: `students.payer_id` aponta para outra ficha da mesma academia, que paga por esta. Um
+  nível só (quem é pago não paga por ninguém). A cobrança no WhatsApp vai para quem paga, com o total da
+  família; quem paga ficar inativo solta os dependentes. Cada ficha continua com o seu plano e os seus
+  pagamentos.
+- **Ficou de fora**: cobrança no cartão, agendamento de aulas, loja e estoque, site, e-mail e SMS em
+  massa, CRM, controle de porta, requisitos de graduação por tempo ou idade e graduação automática.
+- Testes: `tests/membership.test.ts`.
 
 ## Aula experimental e página pública
 
@@ -389,7 +437,7 @@ navegador ou o banco já fazem o trabalho.
   quase um terço do código da função de produção, para guardar fotos de poucos KB de quem tem conta.
 - **Fotos que ficaram no Blob**: cinco, do app antigo, e não foram copiadas (decisão do dono do
   projeto). A migração `0024` tira a foto do perfil de quem não tem a foto na tabela, para aparecerem as
-  iniciais em vez de uma imagem quebrada. O Blob store é apagado ao publicar o remake, não antes: ver
+  iniciais em vez de uma imagem quebrada. O Blob store foi apagado em 15/12/2026, depois de publicar o remake: ver
   [a ordem](#publicar-o-remake-em-produção-ordem).
 - **Alertas que sobram no `npm audit`**: quatro moderados, de um `esbuild` antigo dentro do
   `drizzle-kit`. É ferramenta de linha de comando, só na máquina de quem desenvolve, e a falha é do

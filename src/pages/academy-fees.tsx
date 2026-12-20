@@ -1,23 +1,101 @@
-// Who paid and who owes, for the academy's owner: plans, each student's payments and the month as a
-// spreadsheet. A record only: the app never charges anyone or moves money.
+// Who paid and who owes, for the academy's owner: plans, each student's payments, who pays for whom in a
+// family, memberships on hold and the month as a spreadsheet. A record only: the app never charges anyone
+// or moves money.
 import { Download } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { useParams } from "react-router";
 
 import { useAcademy, useBilling, usePayments, type Billing, type BillingStudent, type Plan } from "@/lib/academy";
 import { api, errorText } from "@/lib/api";
-import { dayLong, money, monthYear, toCents } from "@/lib/format";
+import { dayLong, listOf, money, monthYear, toCents } from "@/lib/format";
 import { check, useT } from "@/lib/i18n";
 import { useSave } from "@/lib/queries";
 import { useToday } from "@/lib/today";
-import { addMonths, PAYMENT_METHODS, paymentInput, planInput, type PaymentMethod } from "@/shared/domain";
+import { addMonths, freezeInput, PAYMENT_METHODS, paymentInput, planInput, type PaymentMethod } from "@/shared/domain";
 import { FeeReminder, StatusBadge } from "@/ui/academy-cards";
 import { Avatar, Button, Chips, Confirm, Field, Loaded, Page, Stepper } from "@/ui/kit";
 
 const planLabel = (p: Plan, exempt: string) => `${p.name} · ${p.priceCents ? money(p.priceCents) : exempt}`;
 
-/** One student, opened: their plan, a payment to record and what they paid so far. */
-function Panel({ academyId, m, plans }: { academyId: string; m: BillingStudent; plans: Plan[] }) {
+/** Who pays for the student, in a family, and the membership on hold for some months. */
+function Membership({ academyId, m, all }: { academyId: string; m: BillingStudent; all: BillingStudent[] }) {
+  const t = useT();
+  const month = useToday().slice(0, 7);
+  const [from, setFrom] = useState(month);
+  const [until, setUntil] = useState("");
+  const [problem, setProblem] = useState<string | null>(null);
+  const path = `/academies/${academyId}/students/${m.id}`;
+  const setPayer = useSave((payerId: string | null) => api(`${path}/payer`, { method: "PATCH", json: { payerId } }));
+  const freeze = useSave((input: object) => api(`${path}/freeze`, { method: "PUT", json: input }));
+  const unfreeze = useSave(() => api(`${path}/freeze`, { method: "DELETE" }));
+  const paysFor = all.filter((x) => x.payerId === m.id);
+  // A hold still to end: running now, or set for a month to come.
+  const heldFrom = m.frozenFrom && (!m.frozenUntil || m.frozenUntil >= month) ? m.frozenFrom : null;
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    const { input, problem } = check(freezeInput, { from, until: until || null }, t);
+    setProblem(problem);
+    if (input) freeze.mutate(input);
+  };
+  const error = problem ?? (setPayer.error || freeze.error || unfreeze.error ? errorText(setPayer.error ?? freeze.error ?? unfreeze.error) : null);
+
+  return (
+    <>
+      {paysFor.length ? (
+        // One level only: whoever pays for others is not paid for by someone.
+        <p className="muted">{t.fees.payerLocked(listOf(paysFor.map((x) => x.name)))}</p>
+      ) : (
+        <Field label={t.fees.payer} hint={t.fees.payerHint}>
+          <select className="input" value={m.payerId ?? ""} disabled={setPayer.isPending} onChange={(e) => setPayer.mutate(e.target.value || null)}>
+            <option value="">{t.fees.payerSelf}</option>
+            {all
+              .filter((x) => x.id !== m.id && !x.payerId)
+              .map((x) => (
+                <option key={x.id} value={x.id}>
+                  {x.name}
+                </option>
+              ))}
+          </select>
+        </Field>
+      )}
+      {heldFrom ? (
+        <div className="between">
+          <span>{t.fees.frozenRange(monthYear(heldFrom), m.frozenUntil ? monthYear(m.frozenUntil) : null)}</span>
+          <Button kind="ghost" small busy={unfreeze.isPending} onClick={() => unfreeze.mutate()}>
+            {t.fees.unfreeze}
+          </Button>
+        </div>
+      ) : (
+        <details className="more">
+          <summary>{t.fees.freeze}</summary>
+          <form className="form" onSubmit={submit}>
+            <div className="cols-2">
+              <Field label={t.fees.freezeFrom}>
+                <input className="input" type="month" required placeholder="2026-01" value={from} onChange={(e) => setFrom(e.target.value)} />
+              </Field>
+              <Field label={t.fees.freezeUntil}>
+                <input className="input" type="month" placeholder="2026-03" min={from} value={until} onChange={(e) => setUntil(e.target.value)} />
+              </Field>
+            </div>
+            <p className="muted">{t.fees.freezeHint}</p>
+            <Button type="submit" kind="ghost" busy={freeze.isPending}>
+              {t.fees.freeze}
+            </Button>
+          </form>
+        </details>
+      )}
+      {error ? (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+/** One student, opened: their plan, who pays, a hold, a payment to record and what they paid so far. */
+function Panel({ academyId, m, plans, all }: { academyId: string; m: BillingStudent; plans: Plan[]; all: BillingStudent[] }) {
   const t = useT();
   const today = useToday();
   const payments = usePayments(academyId, m.id);
@@ -79,6 +157,7 @@ function Panel({ academyId, m, plans }: { academyId: string; m: BillingStudent; 
           ))}
         </select>
       </Field>
+      <Membership academyId={academyId} m={m} all={all} />
 
       <form className="form" onSubmit={submit}>
         <h3>{t.fees.record}</h3>
@@ -168,9 +247,10 @@ function Panel({ academyId, m, plans }: { academyId: string; m: BillingStudent; 
   );
 }
 
-function StudentFee({ academyId, academyName, m, plans }: { academyId: string; academyName: string; m: BillingStudent; plans: Plan[] }) {
+function StudentFee({ academyId, academyName, m, plans, all }: { academyId: string; academyName: string; m: BillingStudent; plans: Plan[]; all: BillingStudent[] }) {
   const t = useT();
   const [open, setOpen] = useState(false);
+  const payer = all.find((x) => x.id === m.payerId);
   return (
     <li>
       <details className="fold" onToggle={(e) => setOpen(e.currentTarget.open)}>
@@ -178,15 +258,17 @@ function StudentFee({ academyId, academyName, m, plans }: { academyId: string; a
           <Avatar name={m.name} url={null} />
           <span className="row-body">
             <span className="row-title">{m.name}</span>
-            <span className="row-meta">{[m.plan?.name, m.paidThrough ? t.academyCards.paidThrough(monthYear(m.paidThrough)) : null].filter(Boolean).join(" · ") || t.billingStatus.no_plan}</span>
+            <span className="row-meta">
+              {[m.plan?.name ?? t.billingStatus.no_plan, m.paidThrough ? t.academyCards.paidThrough(monthYear(m.paidThrough)) : null, payer ? t.fees.paidBy(payer.name) : null].filter(Boolean).join(" · ")}
+            </span>
           </span>
           <span className="row-actions">
             <StatusBadge status={m.status} />
-            <FeeReminder academy={academyName} m={m} />
+            <FeeReminder academy={academyName} m={m} family={all.filter((x) => x.payerId === m.id)} />
           </span>
         </summary>
         {/* Mounted only while open: its history is read then, and its form starts from today's numbers. */}
-        {open ? <Panel academyId={academyId} m={m} plans={plans} /> : null}
+        {open ? <Panel academyId={academyId} m={m} plans={plans} all={all} /> : null}
       </details>
     </li>
   );
@@ -208,6 +290,7 @@ function Plans({ academyId, billing }: { academyId: string; billing: Billing }) 
       json: { billingDueDay: dueDay },
     }),
   );
+  const saveNotice = useSave((kioskFeeNotice: boolean) => api(`/academies/${academyId}/billing/settings`, { method: "PATCH", json: { kioskFeeNotice } }));
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -276,6 +359,21 @@ function Plans({ academyId, billing }: { academyId: string; billing: Billing }) 
           {t.fees.saveDueDay}
         </Button>
       ) : null}
+      {/* Off unless the owner turns it on: it tells a student, at a shared tablet, about their own fees. */}
+      <label className="toggle">
+        <span>
+          {t.fees.kioskNotice}
+          <small className="muted" style={{ display: "block" }}>
+            {t.fees.kioskNoticeHint}
+          </small>
+        </span>
+        <input type="checkbox" checked={billing.kioskFeeNotice} disabled={saveNotice.isPending} onChange={(e) => saveNotice.mutate(e.target.checked)} />
+      </label>
+      {saveNotice.error ? (
+        <p className="form-error" role="alert">
+          {errorText(saveNotice.error)}
+        </p>
+      ) : null}
       <Confirm
         open={!!removing}
         title={removing ? t.fees.removePlanTitle(removing.name) : ""}
@@ -289,7 +387,7 @@ function Plans({ academyId, billing }: { academyId: string; billing: Billing }) 
   );
 }
 
-type Filter = "all" | "attention" | "paid" | "exempt" | "no_plan";
+type Filter = "all" | "attention" | "paid" | "exempt" | "no_plan" | "frozen";
 
 function Fees({ academyId, academyName }: { academyId: string; academyName: string }) {
   const t = useT();
@@ -326,6 +424,8 @@ function Fees({ academyId, academyName }: { academyId: string; academyName: stri
                   value: "no_plan",
                   label: `${t.billingStatus.no_plan} (${count("no_plan")})`,
                 },
+                // Only while someone is on hold: most academies never see it.
+                ...(count("frozen") ? [{ value: "frozen" as const, label: `${t.fees.frozenPlural} (${count("frozen")})` }] : []),
               ]}
               onChange={setFilter}
             />
@@ -333,7 +433,7 @@ function Fees({ academyId, academyName }: { academyId: string; academyName: stri
               {shown.length ? (
                 <ul className="rows">
                   {shown.map((m) => (
-                    <StudentFee key={m.id} academyId={academyId} academyName={academyName} m={m} plans={b.plans} />
+                    <StudentFee key={m.id} academyId={academyId} academyName={academyName} m={m} plans={b.plans} all={b.students} />
                   ))}
                 </ul>
               ) : (

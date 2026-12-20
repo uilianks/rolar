@@ -166,6 +166,8 @@ const kioskPin = z.string().regex(/^\d{4}$/, v("pin"));
 export const kioskInput = z.object({ date: z.iso.date(), pin: kioskPin });
 export const kioskUnlockInput = z.object({ pin: kioskPin });
 export const kioskCheckInInput = z.object({ studentId: z.string().min(1) });
+/** A student's own check-in code: four digits the staff give them, typed at the tablet instead of the name. */
+export const kioskCodeInput = z.object({ code: z.string().regex(/^\d{4}$/, v("checkInCode")) });
 
 // ---------- Students (records kept by the academy's staff; a student has no account) ----------
 
@@ -244,6 +246,35 @@ export const graduationInput = z.object({
   promotedOn: z.iso.date(),
 });
 
+// ---------- Graduation rules (how many classes the next stripe or belt takes) ----------
+
+/** Stripes a coloured belt takes before the next belt. */
+export const BELT_STRIPES = 4;
+/** Where the academy set none. Kids move faster; the black belt's degrees go by years, so it has no rule (0). */
+const STEP_CLASSES: Partial<Record<Belt, number>> = { white: 40, blue: 60, purple: 70, brown: 80, black: 0 };
+const KIDS_STEP_CLASSES = 20;
+export type GraduationRules = Record<Belt, number>;
+/** Classes in the rank before the next step, belt by belt: what the academy set, the defaults elsewhere. 0 = no rule for that belt. */
+export function graduationRules(set: Partial<Record<Belt, number>> | null | undefined): GraduationRules {
+  return Object.fromEntries(BELTS.map((b) => [b, set?.[b] ?? STEP_CLASSES[b] ?? KIDS_STEP_CLASSES])) as GraduationRules;
+}
+export const graduationRulesInput = z.object({ rules: z.record(z.enum(BELTS), z.number().int().min(0).max(999)) });
+/** Classes since the last graduation against what the rank asks for. */
+export type RankProgress = { classes: number; needed: number };
+export const readyToGraduate = (p: RankProgress) => p.needed > 0 && p.classes >= p.needed;
+/**
+ * The rank after this one: a stripe more, then the next belt of the same ladder (a child on white goes to
+ * the kids' belts). Null where the ladder ends: the coach picks.
+ */
+export function nextRank(belt: Belt, stripes: number, minor = false): { belt: Belt; stripes: number } | null {
+  if (belt === "black") return stripes < 6 ? { belt, stripes: stripes + 1 } : null;
+  if (stripes < BELT_STRIPES) return { belt, stripes: stripes + 1 };
+  if (belt === "white" && minor) return { belt: KIDS_BELTS[0], stripes: 0 };
+  const ladder: readonly Belt[] = KIDS_BELTS.some((b) => b === belt) ? KIDS_BELTS : ADULT_BELTS;
+  const next = ladder[ladder.indexOf(belt) + 1];
+  return next ? { belt: next, stripes: 0 } : null;
+}
+
 // ---------- Calendar ----------
 
 export const EVENT_KINDS = ["competition", "seminar", "graduation", "open_mat", "social", "other"] as const;
@@ -297,6 +328,8 @@ export type TechniquePosition = (typeof TECHNIQUE_POSITIONS)[number];
 export const PAYMENT_METHODS = ["cash", "mbway", "transfer", "card", "other"] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 
+const month = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, v("month"));
+
 export const planInput = z.object({
   name: z.string().trim().min(2, v("planName")).max(60),
   /** Cents; 0 = exempt (scholarship, staff). */
@@ -310,7 +343,7 @@ export const paymentInput = z.object({
   method: z.enum(PAYMENT_METHODS),
   paidOn: z.iso.date(),
   /** First month covered, YYYY-MM. */
-  coversFrom: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, v("month")),
+  coversFrom: month,
   months: z.number().int().min(1).max(12),
   note: z.string().trim().max(300).optional().transform((v) => v || undefined),
 });
@@ -328,7 +361,7 @@ export const expenseInput = z
     spentOn: z.iso.date(),
     monthly: z.boolean().default(false),
     /** The last month a fixed cost counts, YYYY-MM; empty while it goes on. */
-    endsOn: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, v("month")).nullish().or(z.literal("").transform(() => null)),
+    endsOn: month.nullish().or(z.literal("").transform(() => null)),
   })
   .refine((e) => !e.monthly || !e.endsOn || e.endsOn >= e.spentOn.slice(0, 7), { message: v("endBeforeStart"), path: ["endsOn"] })
   .transform((e) => ({ ...e, endsOn: (e.monthly && e.endsOn) || null }));
@@ -340,8 +373,11 @@ export function expenseCountsIn(e: { spentOn: string; monthly: boolean; endsOn: 
   return e.monthly ? first <= month && (!e.endsOn || month <= e.endsOn) : first === month;
 }
 
-export const BILLING_STATUSES = ["paid", "due", "late", "exempt", "no_plan"] as const;
+/** "frozen": the membership is on hold this month and nothing from before is in open. */
+export const BILLING_STATUSES = ["paid", "due", "late", "exempt", "no_plan", "frozen"] as const;
 export type BillingStatus = (typeof BILLING_STATUSES)[number];
+/** What a plan comes to in a month: a quarterly plan, a third of its price. */
+export const monthlyCents = (plan: { priceCents: number; periodMonths: number } | null) => (plan ? Math.round(plan.priceCents / plan.periodMonths) : 0);
 /** What settles the months in open: whole periods of the plan (a quarterly plan is paid a quarter at a time). */
 export const owedCents = (plan: { priceCents: number; periodMonths: number }, months: number) => Math.ceil(months / plan.periodMonths) * plan.priceCents;
 /**
@@ -350,6 +386,14 @@ export const owedCents = (plan: { priceCents: number; periodMonths: number }, mo
  * to send it to.
  */
 export const whatsappLink = (phone: string | null, text: string) => `https://wa.me/${phone?.trim().startsWith("+") ? phone.replace(/\D/g, "") : ""}?text=${encodeURIComponent(text)}`;
+
+/** A membership on hold, from a month to another (both included): those months are not charged. No end while nobody knows when the student is back. */
+export const freezeInput = z
+  .object({ from: month, until: month.nullable() })
+  .refine((f) => !f.until || f.until >= f.from, { message: v("dateRange"), path: ["until"] });
+export type Freeze = { frozenFrom: string | null; frozenUntil: string | null };
+/** Whether the membership is on hold in a month ("YYYY-MM"). */
+export const frozenIn = (f: Freeze, month: string) => !!f.frozenFrom && f.frozenFrom <= month && (!f.frozenUntil || month <= f.frozenUntil);
 
 /** "YYYY-MM" plus n months. */
 export function addMonths(month: string, n: number) {

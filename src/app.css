@@ -1254,6 +1254,33 @@ a.tile {
   font-size: 13px;
   color: var(--muted);
 }
+/* How far from the next stripe or belt: the count, "ready" once it is reached, and a thin bar under both. */
+.meter {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 6px 10px;
+  font-size: 14px;
+}
+.meter progress {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: 6px;
+  border: 0;
+  border-radius: 3px;
+  background: var(--sunken);
+  appearance: none;
+  overflow: hidden;
+}
+.meter progress::-webkit-progress-bar {
+  background: var(--sunken);
+}
+.meter progress::-webkit-progress-value {
+  background: var(--ink);
+}
+.meter progress::-moz-progress-bar {
+  background: var(--ink);
+}
 /* Short dated lines, each with its mark at the end: a class and whether the student came. */
 .lines {
   display: grid;

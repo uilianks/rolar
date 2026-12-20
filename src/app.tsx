@@ -86,6 +86,7 @@ export const router = createBrowserRouter([
               { path: "/academia/:id/cadastro", ...page(() => import("./pages/academy-form")) },
               { path: "/academia/:id/alunos", ...page(() => import("./pages/students")) },
               { path: "/academia/:id/experimentais", ...page(() => import("./pages/academy-trials")) },
+              { path: "/academia/:id/graduacao", ...page(() => import("./pages/graduation")) },
               { path: "/academia/:id/alunos/novo", ...page(() => import("./pages/student-form")) },
               { path: "/academia/:id/alunos/:studentId", ...page(() => import("./pages/student")) },
               { path: "/academia/:id/alunos/:studentId/editar", ...page(() => import("./pages/student-form")) },

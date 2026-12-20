@@ -5,7 +5,7 @@
 // second, small academy, to show that each one has its own students, classes and numbers.
 // Re-running replaces the previous demo data (users "demo.*@example.com", academies "demo-*").
 //   npm run db:seed                 (uses DATABASE_URL, like the API)
-import { eq, like } from "drizzle-orm";
+import { eq, inArray, like } from "drizzle-orm";
 
 import type { Belt } from "../../src/shared/domain";
 import { pt } from "../../src/shared/i18n/pt";
@@ -159,6 +159,7 @@ async function main() {
         healthConsentOn: i % 3 === 0 ? ymd(daysAgo(340 - i * 17)) : null,
         healthNotes: i === 0 ? "Lesão antiga no joelho esquerdo: evitar chaves de perna. Alérgico a ibuprofeno." : null,
         planId: planOf(p).id,
+        checkInCode: String(1000 + i * 37),
         active: !LEFT.has(p.name),
         leftOn: LEFT.has(p.name) ? ymd(daysAgo(14)) : null,
         // One after the other over the last eleven months: the owner's overview shows the academy growing.
@@ -314,6 +315,11 @@ async function main() {
   }
   await db.insert(s.studentPayments).values(payments);
   await db.update(s.students).set({ planId: null }).where(eq(s.students.id, idOf("Nuno Silva"))); // one student without a plan
+  // A membership on hold for two months, and a family: Pedro pays for his son and for a nephew who is late.
+  await db.update(s.students).set({ frozenFrom: thisMonth, frozenUntil: monthMinus(-1) }).where(eq(s.students.id, idOf("Mariana Gomes")));
+  await db.update(s.students).set({ payerId: idOf("Pedro Martins") }).where(inArray(s.students.id, [idOf("Lucas Teixeira"), idOf("Rui Carvalho")]));
+  // The demo has four weeks of roll calls, so its rules ask for few classes: some students are ready for the next stripe.
+  await db.update(s.academies).set({ graduationRules: { white: 12, blue: 16, purple: 20, brown: 24 } }).where(eq(s.academies.id, academy.id));
 
   // What the academy spends: three fixed costs and a few one-off ones. The first months close at a loss.
   await db.insert(s.academyExpenses).values(
@@ -337,7 +343,7 @@ async function main() {
   await db.insert(s.academyMembers).values({ academyId: branch.id, userId: professor.id, role: "owner", status: "active", createdAt: daysAgo(59) });
   const branchStudents = await db
     .insert(s.students)
-    .values(BRANCH_STUDENTS.map((p) => ({ academyId: branch.id, name: p.name, belt: p.belt, stripes: p.stripes, createdAt: daysAgo(50) })))
+    .values(BRANCH_STUDENTS.map((p, i) => ({ academyId: branch.id, name: p.name, belt: p.belt, stripes: p.stripes, checkInCode: String(2000 + i * 53), createdAt: daysAgo(50) })))
     .returning({ id: s.students.id });
   const branchClasses = await db
     .insert(s.academyClasses)
