@@ -2,11 +2,14 @@
 // the owner), events and medals, the belt's history and (with the student's consent) how their body
 // changes. What is on the record is changed on its own page, behind "Editar" (student-form.tsx); the
 // history is recorded where it happens, and graduations and measurements right here.
+//
+// The student it is about opens the same page once signed in (the e-mail of their login is on the
+// record): their own side of it, with their fees, and nothing to record, edit or delete.
 import { Pencil } from "lucide-react";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Link, useParams } from "react-router";
 
-import { isOwner, useAcademy, useStudent, type Academy, type Measurement, type StudentDetail } from "@/lib/academy";
+import { isOwner, isStaff, useAcademy, useMyAcademies, useOwnRecord, useStudent, type Academy, type Fees, type Measurement, type StudentRecord } from "@/lib/academy";
 import { api, errorText } from "@/lib/api";
 import { ago, dayFull, dayLong, dayShort, decimal, monthYear } from "@/lib/format";
 import { check, useT } from "@/lib/i18n";
@@ -17,10 +20,10 @@ import { RankMeter } from "@/ui/academy-cards";
 import { Trend } from "@/ui/charts";
 import { BeltBar, Button, Chips, Field, Loaded, Page } from "@/ui/kit";
 import { BeltFields } from "@/ui/profile-fields";
-import { StudentClasses, StudentEvents, StudentFees } from "@/ui/student-history";
+import { FeesCard, StudentClasses, StudentEvents, StudentFees } from "@/ui/student-history";
 
-/** The belt's history. Recording a graduation also changes the belt on the record. */
-function Graduations({ path, student }: { path: string; student: StudentDetail }) {
+/** The belt's history. Recording a graduation also changes the belt on the record: `path` is the staff's way to do it, null for the student reading their own. */
+function Graduations({ path, student }: { path: string | null; student: StudentRecord }) {
   const t = useT();
   const today = useToday();
   // The form starts from the step after the one held: that is the graduation there is to record.
@@ -52,9 +55,11 @@ function Graduations({ path, student }: { path: string; student: StudentDetail }
               <BeltBar belt={p.belt} stripes={p.stripes} />
               <footer>
                 <span>{dayLong(p.promotedOn)}</span>
-                <button type="button" className="link" disabled={remove.isPending} onClick={() => remove.mutate(p.id)}>
-                  {t.students.deleteGraduation}
-                </button>
+                {path ? (
+                  <button type="button" className="link" disabled={remove.isPending} onClick={() => remove.mutate(p.id)}>
+                    {t.students.deleteGraduation}
+                  </button>
+                ) : null}
               </footer>
             </li>
           ))}
@@ -63,32 +68,34 @@ function Graduations({ path, student }: { path: string; student: StudentDetail }
         <p className="muted">{t.students.noGraduations}</p>
       )}
       {/* Open already for a student with the classes their belt asks for. */}
-      <details className="more" open={student.active && readyToGraduate(student.rank)}>
-        <summary>{t.students.addGraduation}</summary>
-        <form className="form" onSubmit={submit}>
-          <BeltFields
-            belt={belt}
-            stripes={stripes}
-            // Kids belts are offered when the birth date says the student is a minor.
-            birthYear={student.birthDate ? Number(student.birthDate.slice(0, 4)) : null}
-            onChange={(next) => {
-              setBelt(next.belt);
-              setStripes(next.stripes);
-            }}
-          />
-          <Field label={t.students.graduationDate} hint={t.students.graduationHint}>
-            <input className="input" type="date" required max={today} value={promotedOn} onChange={(e) => setPromotedOn(e.target.value)} />
-          </Field>
-          {problem || add.error || remove.error ? (
-            <p className="form-error" role="alert">
-              {problem ?? errorText(add.error ?? remove.error)}
-            </p>
-          ) : null}
-          <Button type="submit" kind="ghost" busy={add.isPending}>
-            {t.students.addGraduation}
-          </Button>
-        </form>
-      </details>
+      {path ? (
+        <details className="more" open={student.active && readyToGraduate(student.rank)}>
+          <summary>{t.students.addGraduation}</summary>
+          <form className="form" onSubmit={submit}>
+            <BeltFields
+              belt={belt}
+              stripes={stripes}
+              // Kids belts are offered when the birth date says the student is a minor.
+              birthYear={student.birthDate ? Number(student.birthDate.slice(0, 4)) : null}
+              onChange={(next) => {
+                setBelt(next.belt);
+                setStripes(next.stripes);
+              }}
+            />
+            <Field label={t.students.graduationDate} hint={t.students.graduationHint}>
+              <input className="input" type="date" required max={today} value={promotedOn} onChange={(e) => setPromotedOn(e.target.value)} />
+            </Field>
+            {problem || add.error || remove.error ? (
+              <p className="form-error" role="alert">
+                {problem ?? errorText(add.error ?? remove.error)}
+              </p>
+            ) : null}
+            <Button type="submit" kind="ghost" busy={add.isPending}>
+              {t.students.addGraduation}
+            </Button>
+          </form>
+        </details>
+      ) : null}
     </section>
   );
 }
@@ -110,8 +117,8 @@ function overTime(measurements: Measurement[]) {
   });
 }
 
-/** The body over time: what was measured each day, and how one measure moved. Kept only with the student's consent. */
-function Measurements({ path, student }: { path: string; student: StudentDetail }) {
+/** The body over time: what was measured each day, and how one measure moved. Kept only with the student's consent. `path`: as in Graduations. */
+function Measurements({ path, student }: { path: string | null; student: StudentRecord }) {
   const t = useT();
   const today = useToday();
   const rows = overTime(student.measurements);
@@ -138,6 +145,8 @@ function Measurements({ path, student }: { path: string; student: StudentDetail 
     if (input) add.mutate(input, { onSuccess: () => setDraft({ measuredOn: today, weightKg: "", heightCm: "", muscleKg: "", fatPct: "" }) });
   };
 
+  // Nothing measured, nothing for the student to read: asking for the consent and measuring is the staff's.
+  if (!path && !rows.length) return null;
   return (
     <section className="card" aria-labelledby="measurements-title">
       <h2 id="measurements-title">{t.students.measurements}</h2>
@@ -189,9 +198,11 @@ function Measurements({ path, student }: { path: string; student: StudentDetail 
                             <td key={m}>{r[m] == null ? "–" : amount(m, r[m])}</td>
                           ))}
                           <td>
-                            <button type="button" className="link" disabled={remove.isPending} onClick={() => remove.mutate(r.id)}>
-                              {t.students.deleteMeasurement}
-                            </button>
+                            {path ? (
+                              <button type="button" className="link" disabled={remove.isPending} onClick={() => remove.mutate(r.id)}>
+                                {t.students.deleteMeasurement}
+                              </button>
+                            ) : null}
                           </td>
                         </tr>
                       ))}
@@ -203,33 +214,35 @@ function Measurements({ path, student }: { path: string; student: StudentDetail 
           ) : (
             <p className="muted">{t.students.noMeasurements}</p>
           )}
-          <details className="more">
-            <summary>{t.students.addMeasurement}</summary>
-            <form className="form" onSubmit={submit}>
-              <Field label={t.students.measuredOn}>
-                <input className="input" type="date" required max={today} value={draft.measuredOn} onChange={(e) => setDraft({ ...draft, measuredOn: e.target.value })} />
-              </Field>
-              <fieldset className="field">
-                <legend className="sr-only">{t.students.measurements}</legend>
-                <div className="cols-2">
-                  {TYPED.map((m) => (
-                    <Field key={m} label={`${t.students.measures[m]} (${UNITS[m]})`}>
-                      <input className="input" inputMode="decimal" autoComplete="off" maxLength={6} value={draft[m]} onChange={(e) => setDraft({ ...draft, [m]: e.target.value })} />
-                    </Field>
-                  ))}
-                </div>
-                <small>{t.students.measurementHint}</small>
-              </fieldset>
-              {problem || add.error || remove.error ? (
-                <p className="form-error" role="alert">
-                  {problem ?? errorText(add.error ?? remove.error)}
-                </p>
-              ) : null}
-              <Button type="submit" kind="ghost" busy={add.isPending}>
-                {t.students.addMeasurement}
-              </Button>
-            </form>
-          </details>
+          {path ? (
+            <details className="more">
+              <summary>{t.students.addMeasurement}</summary>
+              <form className="form" onSubmit={submit}>
+                <Field label={t.students.measuredOn}>
+                  <input className="input" type="date" required max={today} value={draft.measuredOn} onChange={(e) => setDraft({ ...draft, measuredOn: e.target.value })} />
+                </Field>
+                <fieldset className="field">
+                  <legend className="sr-only">{t.students.measurements}</legend>
+                  <div className="cols-2">
+                    {TYPED.map((m) => (
+                      <Field key={m} label={`${t.students.measures[m]} (${UNITS[m]})`}>
+                        <input className="input" inputMode="decimal" autoComplete="off" maxLength={6} value={draft[m]} onChange={(e) => setDraft({ ...draft, [m]: e.target.value })} />
+                      </Field>
+                    ))}
+                  </div>
+                  <small>{t.students.measurementHint}</small>
+                </fieldset>
+                {problem || add.error || remove.error ? (
+                  <p className="form-error" role="alert">
+                    {problem ?? errorText(add.error ?? remove.error)}
+                  </p>
+                ) : null}
+                <Button type="submit" kind="ghost" busy={add.isPending}>
+                  {t.students.addMeasurement}
+                </Button>
+              </form>
+            </details>
+          ) : null}
         </>
       )}
     </section>
@@ -242,8 +255,8 @@ const phoneLink = (phone: string) => (
   </a>
 );
 
-/** Who the student is, how far they are from the next stripe or belt and how to reach them: what is on the record, without the form. */
-function Summary({ student, rulesPage }: { student: StudentDetail; rulesPage: string }) {
+/** Who the student is, how far they are from the next stripe or belt and how to reach them: what is on the record, without the form. `rulesPage`: where the staff set what each belt asks for. */
+function Summary({ student, rulesPage }: { student: StudentRecord; rulesPage?: string }) {
   const t = useT();
   const month = useToday().slice(0, 7);
   const frozen = student.active && frozenIn(student, month);
@@ -289,9 +302,11 @@ function Summary({ student, rulesPage }: { student: StudentDetail; rulesPage: st
           <p className="muted">
             {student.rank.needed ? "" : `${t.graduation.classes(student.rank.classes)} ${t.graduation.inRank}. `}
             {student.rank.since ? t.graduation.lastGraduation(dayFull(student.rank.since), ago(student.rank.since)) : t.graduation.fromStart}{" "}
-            <Link className="link" to={rulesPage}>
-              {t.graduation.rules}
-            </Link>
+            {rulesPage ? (
+              <Link className="link" to={rulesPage}>
+                {t.graduation.rules}
+              </Link>
+            ) : null}
           </p>
         </div>
       ) : null}
@@ -309,30 +324,35 @@ function Summary({ student, rulesPage }: { student: StudentDetail; rulesPage: st
   );
 }
 
-function Overview({ a, student }: { a: Academy; student: StudentDetail }) {
+/** `fees`: the student's own, when it is they who read the record. */
+function Overview({ a, student, fees }: { a: Academy; student: StudentRecord; fees?: Fees }) {
   const t = useT();
   const base = `/academia/${a.slug}`;
-  const path = `/academies/${a.id}/students/${student.id}`;
+  const staff = isStaff(a);
+  const path = staff ? `/academies/${a.id}/students/${student.id}` : null;
   return (
     <Page
       wide
       title={student.name}
-      back={`${base}/alunos`}
+      back={staff ? `${base}/alunos` : base}
       action={
-        <Link to={`${base}/alunos/${student.id}/editar`} className="btn btn-ghost btn-small">
-          <Pencil aria-hidden />
-          {t.students.edit}
-        </Link>
+        staff ? (
+          <Link to={`${base}/alunos/${student.id}/editar`} className="btn btn-ghost btn-small">
+            <Pencil aria-hidden />
+            {t.students.edit}
+          </Link>
+        ) : null
       }
     >
       <div className="split split-upright">
         <div className="stack">
-          <Summary student={student} rulesPage={`${base}/graduacao`} />
+          <Summary student={student} rulesPage={staff ? `${base}/graduacao` : undefined} />
           <StudentClasses attendance={student.attendance} />
           {isOwner(a) ? <StudentFees academyId={a.id} academyName={a.name} studentId={student.id} feesPage={`${base}/mensalidades`} /> : null}
+          {fees ? <FeesCard standing={fees} paidBy={fees.paidBy} payments={fees.payments} /> : null}
         </div>
         <div className="stack">
-          <StudentEvents events={student.events} base={base} />
+          <StudentEvents events={student.events} base={staff ? base : undefined} />
           <Graduations path={path} student={student} />
           <Measurements path={path} student={student} />
         </div>
@@ -343,8 +363,21 @@ function Overview({ a, student }: { a: Academy; student: StudentDetail }) {
 
 export default function StudentPage() {
   const { id = "", studentId } = useParams();
+  // The staff open the record whole; anyone else is the student it is about, or is told it is not found.
+  const staff = useMyAcademies().some((m) => m.academy.id === id || m.academy.slug === id);
   const academy = useAcademy(id);
-  const student = useStudent(id, studentId);
-  // Mounted again when a graduation changes the belt: the form to record the next one starts from it.
-  return <Loaded query={academy}>{(a) => <Loaded query={student}>{(s) => <Overview key={`${s.id} ${s.belt} ${s.stripes}`} a={a} student={s} />}</Loaded>}</Loaded>;
+  const whole = useStudent(id, staff ? studentId : undefined);
+  const own = useOwnRecord(staff ? undefined : studentId);
+  return (
+    <Loaded query={academy}>
+      {(a) =>
+        staff ? (
+          // Mounted again when a graduation changes the belt: the form to record the next one starts from it.
+          <Loaded query={whole}>{(s) => <Overview key={`${s.id} ${s.belt} ${s.stripes}`} a={a} student={s} />}</Loaded>
+        ) : (
+          <Loaded query={own}>{(s) => <Overview a={a} student={s} fees={s.fees} />}</Loaded>
+        )
+      }
+    </Loaded>
+  );
 }

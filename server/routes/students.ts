@@ -5,13 +5,13 @@ import type { Context } from "hono";
 import { Hono } from "hono";
 import { z } from "zod";
 
-import { frozenIn, graduationInput, graduationRules, graduationRulesInput, measurementInput, studentInput, type StudentInput } from "../../src/shared/domain";
+import { type Belt, frozenIn, graduationInput, graduationRules, graduationRulesInput, measurementInput, studentInput, type StudentInput } from "../../src/shared/domain";
 import type { Db } from "../db/client";
 import * as s from "../db/schema";
 import { type AppEnv, body, fail, isUniqueViolation } from "../http";
 import { requireOwner, requireStaff } from "./academies";
 
-/** The academy's students: records kept by its staff. A student has no account and never opens the app. */
+/** The academy's students: records kept by its staff. A student who signs in reads their own record (routes/me.ts), never these routes. */
 export const studentsRoutes = new Hono<AppEnv>();
 
 // The plan is left out: fees are the owner's business (see billing).
@@ -199,36 +199,38 @@ async function attendanceOf(db: Db, st: { id: string; joinedOn: string | null; c
 }
 
 /**
- * The record, opened: its graduations and body measurements, how often the student comes, how far they are
- * from the next stripe or belt (`rank`: classes since the last graduation, against what the belt asks for),
- * and the events they were listed in with the result of each, latest first. Fees are not here: they are
- * the owner's (billing).
+ * What the academy knows about a student beyond the record itself: the graduations and body measurements,
+ * how often they come, how far they are from the next stripe or belt (`rank`: classes since the last
+ * graduation, against what the belt asks for), and the events they were listed in with the result of each,
+ * latest first.
  */
-studentsRoutes.get("/academies/:id/students/:studentId", async (c) => {
-  const { a } = await requireStaff(c, c.req.param("id"));
-  const st = await findStudent(c, a.id, c.req.param("studentId"));
-  const promotions = await c
-    .get("db")
+export async function historyOf(db: Db, academyId: string, st: { id: string; belt: Belt; joinedOn: string | null; createdAt: Date; leftOn: string | null }) {
+  const promotions = await db
     .select({ id: s.studentPromotions.id, belt: s.studentPromotions.belt, stripes: s.studentPromotions.stripes, promotedOn: s.studentPromotions.promotedOn })
     .from(s.studentPromotions)
     .where(eq(s.studentPromotions.studentId, st.id))
     .orderBy(desc(s.studentPromotions.promotedOn), desc(s.studentPromotions.createdAt));
-  const measurements = await c
-    .get("db")
+  const measurements = await db
     .select(measurementColumns)
     .from(s.studentMeasurements)
     .where(eq(s.studentMeasurements.studentId, st.id))
     .orderBy(desc(s.studentMeasurements.measuredOn), desc(s.studentMeasurements.createdAt));
-  const events = await c
-    .get("db")
+  const events = await db
     .select({ id: s.academyEvents.id, title: s.academyEvents.title, kind: s.academyEvents.kind, startsAt: s.academyEvents.startsAt, category: s.eventStudents.category, result: s.eventStudents.result })
     .from(s.eventStudents)
     .innerJoin(s.academyEvents, eq(s.academyEvents.id, s.eventStudents.eventId))
     .where(eq(s.eventStudents.studentId, st.id))
     .orderBy(desc(s.academyEvents.startsAt));
-  const [progress] = await c.get("db").select({ classes: rankClasses, since: promotedOn }).from(s.students).where(eq(s.students.id, st.id));
-  const rank = { classes: progress.classes, needed: (await rulesOf(c.get("db"), a.id))[st.belt], since: progress.since || null };
-  return c.json({ ...st, promotions, measurements, attendance: await attendanceOf(c.get("db"), st), events, rank });
+  const [progress] = await db.select({ classes: rankClasses, since: promotedOn }).from(s.students).where(eq(s.students.id, st.id));
+  const rank = { classes: progress.classes, needed: (await rulesOf(db, academyId))[st.belt], since: progress.since || null };
+  return { promotions, measurements, attendance: await attendanceOf(db, st), events, rank };
+}
+
+/** The record, opened, with its history (`historyOf`). Fees are not here: they are the owner's (billing). */
+studentsRoutes.get("/academies/:id/students/:studentId", async (c) => {
+  const { a } = await requireStaff(c, c.req.param("id"));
+  const st = await findStudent(c, a.id, c.req.param("studentId"));
+  return c.json({ ...st, ...(await historyOf(c.get("db"), a.id, st)) });
 });
 
 studentsRoutes.put("/academies/:id/students/:studentId", async (c) => {

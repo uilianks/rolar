@@ -1,11 +1,11 @@
 // The frame around the signed-in screens: a bar at the bottom on a phone and on a tablet standing up,
 // a rail on the left on a tablet lying down and on a computer (app.css decides which). It carries the
 // sections of the academy on screen (lib/academy.ts says which, for someone who runs more than one);
-// without one, only the way in.
+// without one, only the way in: for a student, the academy they train at.
 import { Building2, CalendarDays, ChartColumn, Clock, Handshake, House, Settings, Users, Wallet } from "lucide-react";
 import { NavLink, Outlet } from "react-router";
 
-import { useMyAcademy } from "@/lib/academy";
+import { useMyAcademy, useOwnRecords } from "@/lib/academy";
 import { useT } from "@/lib/i18n";
 
 export function Shell() {
@@ -13,8 +13,9 @@ export function Shell() {
   const mine = useMyAcademy();
   const base = mine ? `/academia/${mine.academy.slug}` : null;
   const owner = mine?.role === "owner";
+  const trains = useOwnRecords()[0]?.academy;
   const items = [
-    { to: base ?? "/", icon: House, label: t.nav.home, end: true },
+    { to: base ?? (trains ? `/academia/${trains.slug}` : "/"), icon: House, label: t.nav.home, end: true },
     ...(base
       ? [
           { to: `${base}/sobre`, icon: Building2, label: t.nav.academy },

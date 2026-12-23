@@ -9,10 +9,8 @@ import { isOwner, isStaff, useAcademy, useClasses, usePresentToday, useStaff, ty
 import { api, errorText } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { useMe, useSave } from "@/lib/queries";
-import { AcademySwitch, Location, MedalCount, MonthRanking } from "@/ui/academy-cards";
+import { AcademySwitch, Location, MedalCount, MonthRanking, WeekClasses } from "@/ui/academy-cards";
 import { Avatar, BeltBar, Button, Confirm, Loaded, Page, PersonRow } from "@/ui/kit";
-
-const WEEKDAYS = [1, 2, 3, 4, 5, 6, 7];
 
 /** The academy at a glance; a number leads to its list where there is one. */
 function Numbers({ a, base }: { a: Academy; base: string }) {
@@ -75,46 +73,6 @@ function PresentToday({ a, base }: { a: Academy; base: string }) {
             </ul>
           ) : (
             <p className="muted">{t.academy.nobodyToday}</p>
-          )
-        }
-      </Loaded>
-    </section>
-  );
-}
-
-/** The week's classes in short, a line per day; they are changed on the timetable's own page. */
-function WeekClasses({ a, base }: { a: Academy; base: string }) {
-  const t = useT();
-  const classes = useClasses(a.id);
-  return (
-    <section className="card" aria-labelledby="week-title">
-      <div className="between">
-        <h2 id="week-title">{t.academy.schedule}</h2>
-        <Link to={`${base}/horarios`} className="link">
-          {t.academy.seeAll}
-        </Link>
-      </div>
-      <Loaded query={classes}>
-        {(list) =>
-          list.length ? (
-            <ul className="rows">
-              {WEEKDAYS.filter((day) => list.some((c) => c.weekday === day)).map((day) => (
-                <li key={day} className="row row-class">
-                  <b>{t.weekdayShort[day]}</b>
-                  <span className="row-body">
-                    {list
-                      .filter((c) => c.weekday === day)
-                      .map((c) => (
-                        <span key={c.id} className="row-title">
-                          {c.startTime} · {c.title}
-                        </span>
-                      ))}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="muted">{t.academy.noSchedule}</p>
           )
         }
       </Loaded>
@@ -200,7 +158,7 @@ function View({ a }: { a: Academy }) {
       <div className="split split-upright">
         <div className="stack">
           <PresentToday a={a} base={base} />
-          <WeekClasses a={a} base={base} />
+          <WeekClasses academyId={a.id} base={base} />
         </div>
         <div className="stack">
           <MonthRanking academyId={a.id} base={base} />

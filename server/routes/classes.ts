@@ -4,7 +4,7 @@ import { Hono } from "hono";
 import { attendanceInput, classInput, occurrenceInput } from "../../src/shared/domain";
 import * as s from "../db/schema";
 import { type AppEnv, body, fail, viewer } from "../http";
-import { requireStaff } from "./academies";
+import { requireReader, requireStaff } from "./academies";
 
 /** The weekly timetable and the roll calls taken from it. */
 export const classesRoutes = new Hono<AppEnv>();
@@ -78,8 +78,9 @@ export async function findClass(c: Parameters<typeof viewer>[0], academyId: stri
   return k;
 }
 
+/** The week's classes. The students read them too. */
 classesRoutes.get("/academies/:id/classes", async (c) => {
-  const a = await staffAcademy(c, c.req.param("id"));
+  const a = await requireReader(c, c.req.param("id"));
   const rows = await c
     .get("db")
     .select(classColumns)

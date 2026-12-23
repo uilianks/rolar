@@ -72,7 +72,8 @@ export const en: Messages = {
 
   findAcademy: {
     title: "Find your academy",
-    intro: "Coaching at an academy that is already here? Ask to join its staff and the owner accepts. If it is not here yet, the person in charge can register it.",
+    intro:
+      "Coaching at an academy that is already here? Ask to join its staff and the owner accepts. If it is not here yet, the person in charge can register it. Training at one? Ask your coach to put the e-mail you sign in with on your record.",
     search: "Search by name or city",
     none: "No academies found.",
     ownerTitle: "Do you run an academy?",
@@ -231,6 +232,7 @@ export const en: Messages = {
     phone: "Phone",
     phoneHint: "Optional. The student's or their guardian's. With the country code (+351…), a fee reminder opens straight in the WhatsApp chat.",
     email: "E-mail",
+    emailHint: "Optional. Whoever signs in to Rolar with this e-mail sees this record: belt, classes, events, measurements and their own fees. Check that it is right.",
     emergency: "Emergency contact",
     emergencyHint: "Who to call if something happens in class. For a minor, the guardian.",
     emergencyName: "Contact's name",
@@ -360,7 +362,9 @@ export const en: Messages = {
     removeText: "They are told and stop seeing the academy's data. They can ask to join again.",
     team: "Staff",
     teamHint: "To bring in another coach: they create an account, find the academy and ask to join the staff. You accept here.",
-    visitorText: "Rolar is for the people who run the academy. If you coach here, ask to join the staff.",
+    visitorText: "If you coach here, ask to join the staff. If you train here, ask your coach to put the e-mail you sign in to Rolar with on your record: it shows up here.",
+    ownRecords: (n: number): string => (n === 1 ? "My record" : "My records"),
+    noScheduleYet: "The academy has not set its timetable yet.",
   },
 
   calendar: {

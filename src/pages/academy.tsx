@@ -1,19 +1,20 @@
 // An academy's first screen. For the people who run it, it is the start of the day: what they register
 // most one tap away, the roll calls still to take, today's classes, who is ready for the next stripe or
 // belt, the month's fees (for the owner) and what is coming up (what the
-// academy is and how it is going is its own tab, academy-about.tsx). Anyone else sees what the academy
-// is and can ask to join its staff.
-import { Bell, CalendarPlus, ClockPlus, HandCoins, Search, Settings, UserPlus } from "lucide-react";
+// academy is and how it is going is its own tab, academy-about.tsx). A student of the academy (the e-mail
+// of their login is on a record) sees their own record, the week's classes and what is coming up. Anyone
+// else sees what the academy is and can ask to join its staff.
+import { Bell, CalendarPlus, ChevronRight, ClockPlus, HandCoins, Search, Settings, UserPlus } from "lucide-react";
 import { Link, useParams } from "react-router";
 
-import { isOwner, isStaff, useAcademy, useBilling, useClasses, usePendingRollCalls, useStudents, useTrials, type Academy } from "@/lib/academy";
+import { isOwner, isStaff, useAcademy, useBilling, useClasses, useOwnRecords, usePendingRollCalls, useStudents, useTrials, type Academy } from "@/lib/academy";
 import { api, errorText } from "@/lib/api";
 import { dayLong, isoWeekday, money, moneyRound } from "@/lib/format";
 import { useT } from "@/lib/i18n";
-import { useMe, useSave } from "@/lib/queries";
+import { useMe, useSave, type Me } from "@/lib/queries";
 import { useToday } from "@/lib/today";
 import { monthlyCents, readyToGraduate } from "@/shared/domain";
-import { AcademySwitch, ClassRow, FeeReminder, Location, UpcomingEvents } from "@/ui/academy-cards";
+import { AcademySwitch, ClassRow, FeeReminder, Location, UpcomingEvents, WeekClasses } from "@/ui/academy-cards";
 import { Avatar, BeltBar, Button, Loaded, Page, PersonRow } from "@/ui/kit";
 
 /** What gets registered most often, one tap away. */
@@ -203,20 +204,50 @@ function Today({ a, base }: { a: Academy; base: string }) {
   );
 }
 
+/** The person's own records in this academy: theirs, or their children's. Each opens the student's page, to read. */
+function OwnRecords({ records, base }: { records: Me["students"]; base: string }) {
+  const t = useT();
+  return (
+    <section className="card" aria-labelledby="own-title">
+      <h2 id="own-title">{t.academy.ownRecords(records.length)}</h2>
+      <ul className="rows">
+        {records.map((r) => (
+          <li key={r.id}>
+            <Link to={`${base}/alunos/${r.id}`} className="row row-person">
+              <Avatar name={r.name} url={null} />
+              <span className="row-body">
+                <span className="row-title">{r.name}</span>
+                <span className="row-meta">
+                  {t.belt[r.belt]} · {t.students.stripes(r.stripes)}
+                </span>
+                <BeltBar belt={r.belt} stripes={r.stripes} />
+              </span>
+              <ChevronRight aria-hidden />
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 function View({ a }: { a: Academy }) {
   const t = useT();
   const me = useMe().data;
   const base = `/academia/${a.slug}`;
   const staff = isStaff(a);
+  const own = useOwnRecords().filter((r) => r.academy.id === a.id);
+  // Someone on the staff who also trains here reads their record with everyone else's, in the students' list.
+  const student = !staff && own.length > 0;
   const join = useSave(() => api(`/academies/${a.id}/join`, { method: "POST" }));
   const leave = useSave(() => api(`/academies/${a.id}/staff/${me?.user.id}`, { method: "DELETE" }));
   const unread = me?.unreadNotifications ?? 0;
 
   return (
     <Page
-      wide={staff}
+      wide={staff || student}
       title={staff ? t.nav.home : a.name}
-      back={a.membership ? undefined : "/academia/buscar"}
+      back={a.membership || student ? undefined : "/academia/buscar"}
       action={
         a.membership ? (
           <span className="head-actions">
@@ -260,7 +291,7 @@ function View({ a }: { a: Academy }) {
         </div>
       ) : null}
 
-      {a.status === "approved" && !a.membership ? (
+      {a.status === "approved" && !a.membership && !student ? (
         <>
           <p>{t.academy.visitorText}</p>
           <Button block busy={join.isPending} onClick={() => join.mutate()}>
@@ -301,6 +332,17 @@ function View({ a }: { a: Academy }) {
             </div>
           </div>
         </>
+      ) : student ? (
+        <div className="split split-upright">
+          <div className="stack">
+            <OwnRecords records={own} base={base} />
+            <WeekClasses academyId={a.id} />
+          </div>
+          <div className="stack">
+            <UpcomingEvents academyId={a.id} />
+            <Location a={a} />
+          </div>
+        </div>
       ) : (
         <Location a={a} />
       )}

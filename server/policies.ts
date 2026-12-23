@@ -5,7 +5,7 @@ import type { AnyPgColumn } from "drizzle-orm/pg-core";
 
 import { isMinor } from "../src/shared/domain";
 import type { Db } from "./db/client";
-import { academyMembers } from "./db/schema";
+import { academyMembers, students } from "./db/schema";
 
 /** True when an admin suspended the account: its content is hidden from everyone else. */
 export function suspended(userId: AnyPgColumn | string): SQL {
@@ -13,8 +13,9 @@ export function suspended(userId: AnyPgColumn | string): SQL {
 }
 
 /**
- * The person's place on an academy's staff: owner or coach, asked for (pending) or active. Students have
- * no account. Rows with the old "student" role belong to accounts from when they had one, and give no access.
+ * The person's place on an academy's staff: owner or coach, asked for (pending) or active. A student has no
+ * place on it (see `ownRecords`). Rows with the old "student" role belong to accounts from before students
+ * were records, and give no access.
  */
 export async function membership(db: Db, academyId: string, userId: string) {
   const [m] = await db
@@ -22,6 +23,16 @@ export async function membership(db: Db, academyId: string, userId: string) {
     .from(academyMembers)
     .where(and(eq(academyMembers.academyId, academyId), eq(academyMembers.userId, userId), inArray(academyMembers.role, ["owner", "coach"])));
   return m ?? null;
+}
+
+/**
+ * The records a person reads as a student: the ones on the roll that carry the e-mail they sign in with
+ * (`email`: AppEnv's, already proven by the login and in lower case). The staff write that e-mail on the
+ * record, so it is they who open the record to the student, or to a parent whose e-mail is on a child's.
+ * Nothing is stored: taking the e-mail off the record, or marking the student as gone, closes it again.
+ */
+export function ownRecords(email: string | null): SQL {
+  return email ? and(eq(students.active, true), sql`lower(${students.email}) = ${email}`)! : sql`false`;
 }
 
 /**

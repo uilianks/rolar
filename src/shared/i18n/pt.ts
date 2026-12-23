@@ -69,7 +69,8 @@ export const pt = {
 
   findAcademy: {
     title: "Encontre a sua academia",
-    intro: "Dá aulas numa academia que já está aqui? Peça para entrar na equipe e o responsável aceita. Se ela ainda não estiver aqui, o responsável pode cadastrá-la.",
+    intro:
+      "Dá aulas numa academia que já está aqui? Peça para entrar na equipe e o responsável aceita. Se ela ainda não estiver aqui, o responsável pode cadastrá-la. Treina numa? Peça ao professor para pôr na sua ficha o e-mail com que você entra aqui.",
     search: "Buscar por nome ou cidade",
     none: "Nenhuma academia encontrada.",
     ownerTitle: "É responsável por uma academia?",
@@ -229,6 +230,7 @@ export const pt = {
     phone: "Telefone",
     phoneHint: "Opcional. Do aluno ou do responsável por ele. Com o código do país (+351…), a cobrança abre direto na conversa do WhatsApp.",
     email: "E-mail",
+    emailHint: "Opcional. Quem entrar no Rolar com este e-mail vê esta ficha: faixa, presenças, eventos, medidas e a própria mensalidade. Confira se está certo.",
     emergency: "Contato de emergência",
     emergencyHint: "Quem chamar se acontecer algo no treino. Para menores, o responsável.",
     emergencyName: "Nome do contato",
@@ -359,7 +361,9 @@ export const pt = {
     removeText: "A pessoa é avisada e deixa de ver os dados da academia. Ela pode pedir para entrar de novo.",
     team: "Equipe",
     teamHint: "Para trazer outro professor: ele cria a conta, procura a academia e pede para entrar na equipe. Você aceita aqui.",
-    visitorText: "O Rolar é para quem gere a academia. Se você dá aulas aqui, peça para entrar na equipe.",
+    visitorText: "Se você dá aulas aqui, peça para entrar na equipe. Se treina aqui, peça ao professor para pôr na sua ficha o e-mail com que você entra no Rolar: a ficha aparece aqui.",
+    ownRecords: (n: number): string => (n === 1 ? "Minha ficha" : "Minhas fichas"),
+    noScheduleYet: "A academia ainda não cadastrou os horários.",
   },
 
   calendar: {

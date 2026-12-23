@@ -1,9 +1,10 @@
 // What the academy knows about a student beyond the record itself, on the student's page: how often they
-// come, what they paid (the owner alone sees it) and the events they were in, with the medals. Read only:
-// each of these is recorded where it happens (the roll call, the fees page, the event).
+// come, what they paid (for the owner, and for the student it is about) and the events they were in, with
+// the medals. Read only: each of these is recorded where it happens (the roll call, the fees page, the event).
+import type { ReactNode } from "react";
 import { Link } from "react-router";
 
-import { useBilling, usePayments, type Payment, type StudentAttendance, type StudentEvent } from "@/lib/academy";
+import { useBilling, usePayments, type BillingStudent, type OwnPayment, type StudentAttendance, type StudentEvent } from "@/lib/academy";
 import { dateFmt, dayFull, money, monthYear } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 
@@ -57,7 +58,10 @@ export function StudentClasses({ attendance }: { attendance: StudentAttendance }
   );
 }
 
-function PaymentLine({ p }: { p: Payment }) {
+/** A payment, with the owner's note on it when the owner is the one reading. */
+type PaymentRow = OwnPayment & { note?: string | null };
+
+function PaymentLine({ p }: { p: PaymentRow }) {
   const t = useT();
   return (
     <li className="note">
@@ -72,14 +76,22 @@ function PaymentLine({ p }: { p: Payment }) {
   );
 }
 
-/** Where the student stands with the fees and when each payment was made. Rendered for the owner only. */
-export function StudentFees({ academyId, academyName, studentId, feesPage }: { academyId: string; academyName: string; studentId: string; feesPage: string }) {
+/**
+ * Where a student stands with the fees and when each payment was made. `standing` is missing for someone
+ * who left (payments, but no fee to pay); `children`: what the owner can do about it.
+ */
+export function FeesCard({
+  standing,
+  paidBy,
+  payments,
+  children,
+}: {
+  standing?: Pick<BillingStudent, "plan" | "status" | "paidThrough" | "lateMonths">;
+  paidBy?: string | null;
+  payments?: PaymentRow[];
+  children?: ReactNode;
+}) {
   const t = useT();
-  // The overview lists who trains today: someone who left has payments but no standing.
-  const everyone = useBilling(academyId).data?.students ?? [];
-  const standing = everyone.find((m) => m.id === studentId);
-  const payer = everyone.find((m) => m.id === standing?.payerId);
-  const payments = usePayments(academyId, studentId).data;
   const RECENT = 3; // the last quarter at a glance; the rest one tap away
   return (
     <section className="card" aria-labelledby="fees-title">
@@ -91,7 +103,7 @@ export function StudentFees({ academyId, academyName, studentId, feesPage }: { a
             standing.plan ? `${standing.plan.name} · ${standing.plan.priceCents ? money(standing.plan.priceCents) : t.billingStatus.exempt}` : null,
             standing.lateMonths ? t.finance.lateMonths(standing.lateMonths) : null,
             standing.paidThrough ? t.academyCards.paidThrough(monthYear(standing.paidThrough)) : null,
-            payer ? t.fees.paidBy(payer.name) : null,
+            paidBy ? t.fees.paidBy(paidBy) : null,
           ]
             .filter(Boolean)
             .join(" · ")}
@@ -118,20 +130,32 @@ export function StudentFees({ academyId, academyName, studentId, feesPage }: { a
       ) : payments ? (
         <p className="muted">{t.fees.noPayments}</p>
       ) : null}
-      <div className="row-actions">
-        {standing ? <FeeReminder academy={academyName} m={standing} family={everyone.filter((m) => m.payerId === standing.id)} /> : null}
-        <Link className="btn btn-ghost btn-small" to={feesPage}>
-          {t.fees.record}
-        </Link>
-      </div>
+      {children ? <div className="row-actions">{children}</div> : null}
     </section>
+  );
+}
+
+/** The owner's side of it: read from everyone's fees, with the reminder to send and the way to record a payment. */
+export function StudentFees({ academyId, academyName, studentId, feesPage }: { academyId: string; academyName: string; studentId: string; feesPage: string }) {
+  const t = useT();
+  // The overview lists who trains today: someone who left has payments but no standing.
+  const everyone = useBilling(academyId).data?.students ?? [];
+  const standing = everyone.find((m) => m.id === studentId);
+  const payer = everyone.find((m) => m.id === standing?.payerId);
+  return (
+    <FeesCard standing={standing} paidBy={payer?.name} payments={usePayments(academyId, studentId).data}>
+      {standing ? <FeeReminder academy={academyName} m={standing} family={everyone.filter((m) => m.payerId === standing.id)} /> : null}
+      <Link className="btn btn-ghost btn-small" to={feesPage}>
+        {t.fees.record}
+      </Link>
+    </FeesCard>
   );
 }
 
 const MEDALS = ["gold", "silver", "bronze"] as const;
 
-/** The events the student was listed in, with the division and the result of each, and the medals counted. */
-export function StudentEvents({ events, base }: { events: StudentEvent[]; base: string }) {
+/** The events the student was listed in, with the division and the result of each, and the medals counted. `base`: the academy's pages, for the staff, who open each event. */
+export function StudentEvents({ events, base }: { events: StudentEvent[]; base?: string }) {
   const t = useT();
   const count = (medal: (typeof MEDALS)[number]) => events.filter((e) => e.result === medal).length;
   return (
@@ -151,9 +175,13 @@ export function StudentEvents({ events, base }: { events: StudentEvent[]; base: 
         <ul className="notes">
           {events.map((e) => (
             <li key={e.id} className="note">
-              <Link className="link" to={`${base}/eventos/${e.id}`}>
-                {e.title}
-              </Link>
+              {base ? (
+                <Link className="link" to={`${base}/eventos/${e.id}`}>
+                  {e.title}
+                </Link>
+              ) : (
+                <strong>{e.title}</strong>
+              )}
               <footer>
                 <span>{[dayFull(e.startsAt.slice(0, 10)), t.eventKind[e.kind], e.category].filter(Boolean).join(" · ")}</span>
                 {e.result ? <small className={`badge${e.result === "participated" ? "" : " badge-ok"}`}>{t.result[e.result]}</small> : null}

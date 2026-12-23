@@ -76,7 +76,7 @@ function StudentForm({ a, student, trial = null }: { a: Academy; student: Studen
         <Field label={t.students.phone} hint={t.students.phoneHint}>
           <input className="input" type="tel" autoComplete="off" maxLength={30} placeholder="+351 912 345 678" value={draft.phone} onChange={(e) => change({ phone: e.target.value })} />
         </Field>
-        <Field label={t.students.email}>
+        <Field label={t.students.email} hint={t.students.emailHint}>
           <input className="input" type="email" autoComplete="off" maxLength={120} value={draft.email} onChange={(e) => change({ email: e.target.value })} />
         </Field>
       </div>

@@ -4,7 +4,7 @@
 // check-in code, and confirms it.
 import { createHmac, timingSafeEqual } from "node:crypto";
 
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import type { Context } from "hono";
 import { Hono } from "hono";
 
@@ -12,7 +12,7 @@ import { kioskCheckInInput, kioskCodeInput, kioskInput, kioskUnlockInput } from 
 import * as s from "../db/schema";
 import { type AppEnv, body, fail, viewer } from "../http";
 import { requireStaff } from "./academies";
-import { billingStatus } from "./billing";
+import { standingOf } from "./billing";
 import { checkRollCallDate, classColumns, findClass, presentOn } from "./classes";
 
 export const kioskRoutes = new Hono<AppEnv>();
@@ -84,7 +84,7 @@ kioskRoutes.post("/kiosk/code", async (c) => {
   const [counted] = await db.update(s.session).set({ kioskCodeMisses: sql`${s.session.kioskCodeMisses} + 1` }).where(mine).returning({ misses: s.session.kioskCodeMisses });
   if (!counted || counted.misses > CODE_MISSES) fail(429, "kioskCodesOff");
   const [st] = await db
-    .select({ id: s.students.id, planId: s.students.planId, frozenFrom: s.students.frozenFrom, frozenUntil: s.students.frozenUntil, notice: s.academies.kioskFeeNotice, dueDay: s.academies.billingDueDay })
+    .select({ id: s.students.id, academyId: s.students.academyId, planId: s.students.planId, payerId: s.students.payerId, frozenFrom: s.students.frozenFrom, frozenUntil: s.students.frozenUntil, notice: s.academies.kioskFeeNotice })
     .from(s.students)
     .innerJoin(s.academyClasses, eq(s.academyClasses.academyId, s.students.academyId))
     .innerJoin(s.academies, eq(s.academies.id, s.students.academyId))
@@ -93,15 +93,7 @@ kioskRoutes.post("/kiosk/code", async (c) => {
   // A code that is someone's does not count against the device.
   await db.update(s.session).set({ kioskCodeMisses: sql`${s.session.kioskCodeMisses} - 1` }).where(mine);
 
-  let feeLate = false;
-  if (st.notice && st.planId) {
-    const [plan] = await db
-      .select({ id: s.membershipPlans.id, name: s.membershipPlans.name, priceCents: s.membershipPlans.priceCents, periodMonths: s.membershipPlans.periodMonths })
-      .from(s.membershipPlans)
-      .where(and(eq(s.membershipPlans.id, st.planId), isNull(s.membershipPlans.archivedAt)));
-    const payments = await db.select({ coversFrom: s.studentPayments.coversFrom, months: s.studentPayments.months }).from(s.studentPayments).where(eq(s.studentPayments.studentId, st.id));
-    feeLate = billingStatus(plan ?? null, payments, new Date().toISOString().slice(0, 10), st.dueDay, st).status === "late";
-  }
+  const feeLate = st.notice && (await standingOf(db, st)).status === "late";
   return c.json({ studentId: st.id, feeLate });
 });
 

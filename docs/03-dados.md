@@ -3,7 +3,9 @@
 > **12/2026:** o app passou a ser só para gestores. Os alunos saíram de `academy_members` para as tabelas
 > `students`, `student_attendance`, `student_payments`, `student_promotions` e `event_students`
 > (migração `0017`). O que está abaixo descreve o modelo anterior, que continua no banco sem uso; o
-> modelo atual está em [05 — Gestores e fichas](05-desenvolvimento.md#gestores-e-fichas).
+> modelo atual está em [05 — Gestores e fichas](05-desenvolvimento.md#gestores-e-fichas). O aluno lê a
+> própria ficha pelo e-mail que está nela, sem coluna nem tabela nova:
+> [05 — Acesso do aluno](05-desenvolvimento.md#acesso-do-aluno).
 
 Postgres no Neon, esquema em Drizzle (`server/db/schema.ts`, migrações em `server/db/migrations/`). As
 tabelas de login (`user`, `session`, `account`, `verification`, `rate_limit`) são do Better Auth;

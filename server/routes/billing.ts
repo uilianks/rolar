@@ -67,6 +67,18 @@ async function paymentsOf(db: Db, academyId: string, studentId?: string) {
 
 const today = () => new Date().toISOString().slice(0, 10);
 
+/**
+ * One student's fees: the plan they are on, where they stand this month, what they paid and, in a family,
+ * who pays for them. What a student reads about themself (routes/me.ts) and what the tablet's notice goes by.
+ */
+export async function standingOf(db: Db, st: { id: string; academyId: string; planId: string | null; payerId: string | null } & Freeze) {
+  const [{ dueDay }] = await db.select({ dueDay: s.academies.billingDueDay }).from(s.academies).where(eq(s.academies.id, st.academyId));
+  const [plan = null] = st.planId ? await db.select(planColumns).from(s.membershipPlans).where(and(eq(s.membershipPlans.id, st.planId), isNull(s.membershipPlans.archivedAt))) : [];
+  const payments = await paymentsOf(db, st.academyId, st.id);
+  const [payer] = st.payerId ? await db.select({ name: s.students.name }).from(s.students).where(eq(s.students.id, st.payerId)) : [];
+  return { plan, ...billingStatus(plan, payments, today(), dueDay, st), payments, paidBy: payer?.name ?? null };
+}
+
 billingRoutes.get("/academies/:id/plans", async (c) => {
   const { a } = await requireOwner(c, c.req.param("id"));
   return c.json(await plansOf(c.get("db"), a.id));

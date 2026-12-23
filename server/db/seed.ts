@@ -25,6 +25,8 @@ const PROFESSOR: Account = { handle: "professor", name: "Carlos Mendes", belt: "
 const COACH: Account = { handle: "coach", name: "Joana Ribeiro", belt: "brown", stripes: 3, birthYear: 1990 };
 /** Asked to join the staff; waiting for the professor. */
 const APPLICANT: Account = { handle: "henrique", name: "Henrique Pinto", belt: "purple", stripes: 1, birthYear: 1991 };
+/** A student who signs in: the e-mail of this account is on the first student's record, so they read it. */
+const STUDENT: Account = { handle: "aluno", name: "Miguel Costa", belt: "purple", stripes: 2, birthYear: 1994 };
 
 /** `age` only for the kids; `perWeek` is how often they come. */
 type Student = { name: string; belt: Belt; stripes: number; perWeek: number; age?: number };
@@ -92,7 +94,7 @@ async function main() {
   };
   const daysAhead = (d: number, hour: number) => daysAgo(-d, hour);
 
-  const accounts = [PROFESSOR, COACH, APPLICANT].map((p) => ({ ...p, id: crypto.randomUUID() }));
+  const accounts = [PROFESSOR, COACH, APPLICANT, STUDENT].map((p) => ({ ...p, id: crypto.randomUUID() }));
   const [professor, coach, applicant] = accounts;
   await db.insert(s.user).values(accounts.map((p) => ({ id: p.id, name: p.name, email: email(p.handle), emailVerified: true, createdAt: daysAgo(between(130, 400)) })));
   await db.insert(s.profiles).values(accounts.map((p) => ({ userId: p.id, username: `demo_${p.handle}`, name: p.name, birthYear: p.birthYear, belt: p.belt, stripes: p.stripes })));
@@ -151,7 +153,7 @@ async function main() {
         birthDate: p.age ? `${new Date(now).getFullYear() - p.age}-0${between(1, 9)}-1${between(0, 9)}` : null,
         // The 3rd in every four has no phone on record; kids carry a guardian's number.
         phone: i % 4 === 2 ? null : `+351 91${between(1000000, 9999999)}`,
-        email: i % 3 === 1 ? null : `${p.name.toLowerCase().normalize("NFD").replace(/[^a-z ]/g, "").replace(" ", ".")}@example.com`,
+        email: p.name === STUDENT.name ? email(STUDENT.handle) : i % 3 === 1 ? null : `${p.name.toLowerCase().normalize("NFD").replace(/[^a-z ]/g, "").replace(" ", ".")}@example.com`,
         // Every kid has a guardian to call, and so do half of the adults.
         ...(p.age || i % 2 === 0 ? { emergencyName: `${pick(["Maria", "José", "Paula", "António"])} ${p.name.split(" ")[1]}`, emergencyPhone: `+351 96${between(1000000, 9999999)}` } : {}),
         notes: i === 1 ? "Treina só de manhã. Prefere avisos por e-mail." : null,
@@ -368,6 +370,7 @@ async function main() {
       `Professor (dono):   ${email(PROFESSOR.handle)}`,
       `Professora (coach): ${email(COACH.handle)}`,
       `Pediu para entrar na equipe: ${email(APPLICANT.handle)}`,
+      `Aluno (vê a própria ficha): ${email(STUDENT.handle)}`,
       "Entre com qualquer um destes e-mails; o código aparece no log da API.",
     ].join("\n"),
   );

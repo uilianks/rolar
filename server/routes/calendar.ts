@@ -5,7 +5,7 @@ import { z } from "zod";
 import { attendeeInput, eventInput, RESULTS } from "../../src/shared/domain";
 import * as s from "../db/schema";
 import { type AppEnv, body, fail, viewer } from "../http";
-import { requireStaff } from "./academies";
+import { requireReader, requireStaff } from "./academies";
 import { findStudent } from "./students";
 
 /** Academy calendar: weekly classes with their per-date changes, and events (competitions, seminars…). */
@@ -74,9 +74,9 @@ calendarRoutes.get("/academies/:id/calendar", async (c) => {
   return c.json({ classes, occurrences, events });
 });
 
-/** Upcoming events for the academy page. */
+/** Upcoming events for the academy page. The students read them too; who is going is on the event's own page, for the staff. */
 calendarRoutes.get("/academies/:id/events", async (c) => {
-  const { a } = await requireStaff(c, c.req.param("id"));
+  const a = await requireReader(c, c.req.param("id"));
   const rows = await c
     .get("db")
     .select(eventColumns)

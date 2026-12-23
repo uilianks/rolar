@@ -13,6 +13,8 @@ export type Me = {
   profile: Profile | null;
   /** The academies the person runs or asked to help run, oldest first. */
   memberships: { academy: { id: string; name: string; slug: string; status: AcademyStatus }; role: AcademyRole; status: "pending" | "active" }[];
+  /** The records academies keep under the e-mail of this login: what the person reads as a student (or as a student's parent). */
+  students: { id: string; name: string; belt: Belt; stripes: number; academy: { id: string; name: string; slug: string } }[];
   unreadNotifications: number;
   /** What waits for a decision, for the people who review academies; null for everyone else. */
   admin: { pendingAcademies: number; openReports: number } | null;

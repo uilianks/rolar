@@ -2,9 +2,10 @@
 
 Vale para o remake (branch `remake`): app só web, em React + Vite, com API Hono e o mesmo banco.
 
-Desde 15/12/2026 o Rolar é **só para quem gere a academia**: o responsável e os professores têm conta;
+Desde 15/12/2026 o Rolar é **para quem gere a academia**: o responsável e os professores têm conta;
 os alunos são fichas que a academia cadastra. O diário de treino, o timer, as conquistas, o mural, o
-check-in por QR e os pedidos de alunos saíram. Veja [Gestores e fichas](#gestores-e-fichas).
+check-in por QR e os pedidos de alunos saíram. Veja [Gestores e fichas](#gestores-e-fichas). O aluno
+pode entrar só para ler a própria ficha: veja [Acesso do aluno](#acesso-do-aluno).
 
 ## Rodar localmente
 
@@ -47,6 +48,8 @@ Ou coloque no `.env.local`:
 - uma segunda academia pequena do mesmo responsável ("Demo BJJ Porto"), para ver a troca de academia;
 - o responsável (`demo.professor@example.com`), uma professora (`demo.coach@example.com`) e um professor
   com o pedido para entrar na equipe à espera (`demo.henrique@example.com`);
+- um aluno com conta (`demo.aluno@example.com`, o e-mail da ficha de Miguel Costa), que lê a própria
+  ficha: veja [Acesso do aluno](#acesso-do-aluno);
 - 19 alunos em fichas: dois menores (com data de nascimento) e dois que já saíram da academia;
 - 12 aulas na semana e 4 semanas de chamadas com tema da aula. As dos dois últimos dias ficaram por
   fazer (aparecem em "Chamadas por fazer"), e uma segunda-feira foi cancelada por feriado;
@@ -190,12 +193,13 @@ video/                       vídeo de apresentação (HyperFrames)
 
 - **Quem tem conta**: o responsável (`owner`) e os professores (`coach`), em `academy_members`. Um
   professor cria a conta, procura a academia e pede para entrar na equipe; o responsável aceita na página
-  da academia. Linhas antigas com papel `student` não dão acesso a nada.
+  da academia. Linhas antigas com papel `student` não dão acesso a nada. O aluno pode ter conta só para
+  ler a própria ficha, pelo e-mail que está nela: [Acesso do aluno](#acesso-do-aluno).
 - **Alunos são fichas**: `students` (por academia: nome, faixa, graus, plano, ativo e, opcionais, data
   de nascimento, telefone, e-mail, contato de emergência com nome e telefone, "aluno desde" e
   observações; migração `0021_student_contacts.sql`). Salvar a ficha grava a ficha inteira: campo
   esvaziado é apagado. A ficha mostra o contato de emergência com o telefone para ligar num toque. Só a
-  equipe vê esses dados; a tela de chamada pelos alunos recebe só nome e faixa. Presenças em `student_attendance`, pagamentos em `student_payments`,
+  equipe vê esses dados (o aluno lê o resto da própria ficha); a tela de chamada pelos alunos recebe só nome e faixa. Presenças em `student_attendance`, pagamentos em `student_payments`,
   graduações em `student_promotions`, inscrições e resultados de eventos em `event_students`.
 - **Saúde e medidas (migração `0022_student_health.sql`)**: dados de saúde são categoria especial no
   RGPD, então só existem com consentimento. `students.health_consent_on` guarda o dia em que a academia
@@ -385,6 +389,43 @@ anterior, que ignora as colunas novas.
 - **Ficou de fora**: cobrança no cartão, agendamento de aulas, loja e estoque, site, e-mail e SMS em
   massa, CRM, controle de porta, requisitos de graduação por tempo ou idade e graduação automática.
 - Testes: `tests/membership.test.ts`.
+
+## Acesso do aluno
+
+O aluno (ou o pai ou a mãe de um aluno) entra no Rolar e lê a própria ficha. Não há convite, pedido nem
+tabela nova: a chave é o e-mail que a equipe escreve na ficha.
+
+- **A regra** (`ownRecords` em `server/policies.ts`): uma ficha ativa é de quem entra com o e-mail que
+  está nela, sem diferenciar maiúsculas. O login prova o endereço (código de 6 dígitos ou Google); o
+  servidor guarda no pedido o e-mail confirmado (`email` em `AppEnv`, `null` se a conta não o confirmou).
+  Nada é gravado: tirar o e-mail da ficha, ou marcar o aluno como inativo, fecha o acesso na hora. Com o
+  mesmo e-mail em várias fichas (a mãe nas dos filhos, ou o aluno em duas academias), a pessoa lê todas.
+- **O que o aluno lê**:
+  - `GET /me` traz `students`: as fichas dele (nome, faixa e a academia de cada uma);
+  - `GET /me/students/:id` abre uma delas: faixa, graduações, presenças, eventos, medidas, código da
+    chamada, matrícula trancada e `fees` (plano, situação, pago até quando, quem paga numa família e os
+    pagamentos **sem** a observação do responsável). Não traz telefone, e-mail, nascimento, contato de
+    emergência, observações da equipe nem observações de saúde. A ficha de outra pessoa responde 404;
+  - `GET /academies/:id/classes` e `GET /academies/:id/events` (`requireReader` em
+    `server/routes/academies.ts`): os horários da semana e os próximos eventos, para a equipe e para os
+    alunos da academia. Todo o resto de uma academia continua só para a equipe (`requireStaff`).
+- **Nas telas**: "/" leva o aluno para a página da academia onde treina (`academy-find.tsx`); a página da
+  academia mostra a ele "Minha ficha" (uma linha por ficha), os horários, os próximos eventos e o local
+  (`academy.tsx`); a ficha abre na mesma página que a equipe usa (`/academia/:id/alunos/:studentId`,
+  `student.tsx`), só para ler: sem "Editar", sem os formulários de graduação e de medidas, sem os links
+  para páginas da equipe, e com o cartão das mensalidades dele (`FeesCard` em `ui/student-history.tsx`).
+  Quem é da equipe e também treina vê a própria ficha como a de qualquer aluno, na lista.
+- **Quem dá o acesso sabe que dá**: o campo de e-mail do cadastro do aluno avisa que quem entrar com
+  aquele endereço vê a ficha, e os termos dizem que conferir o endereço cabe à academia. Um e-mail errado
+  abre a ficha a um estranho: por isso as observações de saúde e os contatos ficam de fora.
+- **Conta nova**: o aluno passa pelo mesmo cadastro de qualquer conta (nome, usuário, faixa, ano de
+  nascimento, 13 anos ou mais). Quem tem menos de 13 não cria conta: a ficha é lida pelo pai ou pela mãe.
+- **Dados de demonstração**: `demo.aluno@example.com` é o e-mail da ficha de Miguel Costa.
+- **Testes**: `tests/student-access.test.ts` (o aluno lê a própria ficha e nenhuma outra, não entra nas
+  páginas da equipe, perde o acesso quando o e-mail sai da ficha ou quando fica inativo, uma conta sem
+  e-mail confirmado não lê nada, e a mãe lê a ficha de cada filho).
+- **Ficou de fora**: o aluno editar os próprios dados, avisos para o aluno, as aulas canceladas do dia
+  (o calendário é da equipe) e um cadastro mais curto para quem chega como aluno.
 
 ## Aula experimental e página pública
 

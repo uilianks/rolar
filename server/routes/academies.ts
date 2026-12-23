@@ -5,7 +5,7 @@ import * as s from "../db/schema";
 import { type AppEnv, body, fail, isUniqueViolation, viewer } from "../http";
 import type { Context } from "hono";
 import { notify } from "../notify";
-import { isActiveOwner, isActiveStaff, membership } from "../policies";
+import { isActiveOwner, isActiveStaff, membership, ownRecords } from "../policies";
 
 export const academiesRoutes = new Hono<AppEnv>();
 
@@ -52,7 +52,10 @@ export async function findAcademy(c: Context<AppEnv>, idOrSlug: string) {
   return a;
 }
 
-/** The academy and the viewer's place on its staff. Everything inside an academy is for its active staff only. */
+/**
+ * The academy and the viewer's place on its staff. What is inside an academy is for its active staff; its
+ * students read the little `requireReader` opens, and their own records (routes/me.ts).
+ */
 export async function requireStaff(c: Context<AppEnv>, idOrSlug: string) {
   const a = await findAcademy(c, idOrSlug);
   const m = await membership(c.get("db"), a.id, viewer(c));
@@ -64,6 +67,18 @@ export async function requireOwner(c: Context<AppEnv>, idOrSlug: string) {
   const r = await requireStaff(c, idOrSlug);
   if (!isActiveOwner(r.m)) fail(403, "academyOwnerOnly");
   return r;
+}
+
+/** The academy, for who may read its timetable and what is coming up: the staff, and the students on its roll. */
+export async function requireReader(c: Context<AppEnv>, idOrSlug: string) {
+  const a = await findAcademy(c, idOrSlug);
+  const db = c.get("db");
+  if (a.status === "approved") {
+    if (isActiveStaff(await membership(db, a.id, viewer(c)))) return a;
+    const [own] = await db.select({ id: s.students.id }).from(s.students).where(and(eq(s.students.academyId, a.id), ownRecords(c.get("email")))).limit(1);
+    if (own) return a;
+  }
+  fail(403, "academyCoachesOnly");
 }
 
 export async function adminIds(c: Context<AppEnv>) {

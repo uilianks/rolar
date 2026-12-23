@@ -78,8 +78,11 @@ export function createApp({
     if (session?.session.kioskClassId && !kioskAllows(c.req.path.slice("/api".length))) fail(423, "kioskOnly");
     c.set("userId", session?.user.id ?? null);
     c.set("sessionId", session?.session.id ?? null);
-    // Login proves the e-mail (code or Google), so the admin list is a list of e-mails.
-    c.set("isAdmin", !!session?.user.emailVerified && adminEmails.includes(session.user.email.toLowerCase()));
+    // Login proves the e-mail (code or Google), so the admin list is a list of e-mails, and a student's
+    // record is theirs to read by the e-mail on it (policies.ownRecords).
+    const email = session?.user.emailVerified ? session.user.email.toLowerCase() : null;
+    c.set("email", email);
+    c.set("isAdmin", !!email && adminEmails.includes(email));
     c.set("adminEmails", adminEmails);
     await next();
   });

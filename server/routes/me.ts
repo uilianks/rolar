@@ -8,7 +8,9 @@ import * as s from "../db/schema";
 import { type AppEnv, body, fail, isUniqueViolation, viewer } from "../http";
 import { readAvatar, removeAvatar, saveAvatar } from "../avatars";
 import { NOTIFICATION_TYPES } from "../notify";
-import { canHaveAvatar } from "../policies";
+import { canHaveAvatar, ownRecords } from "../policies";
+import { standingOf } from "./billing";
+import { historyOf } from "./students";
 
 // The database keeps notices of kinds the app no longer has (social, student notices): neither listed nor counted.
 const shown = inArray(s.notifications.type, [...NOTIFICATION_TYPES]);
@@ -44,6 +46,13 @@ me.get("/", async (c) => {
     // Staff only: a "student" row is from when students had accounts.
     .where(and(eq(s.academyMembers.userId, userId), inArray(s.academyMembers.role, ["owner", "coach"])))
     .orderBy(s.academyMembers.createdAt);
+  // The records the academies keep under this e-mail: what the person reads as a student.
+  const students = await db
+    .select({ id: s.students.id, name: s.students.name, belt: s.students.belt, stripes: s.students.stripes, academy: { id: s.academies.id, name: s.academies.name, slug: s.academies.slug } })
+    .from(s.students)
+    .innerJoin(s.academies, eq(s.academies.id, s.students.academyId))
+    .where(and(ownRecords(c.get("email")), eq(s.academies.status, "approved")))
+    .orderBy(s.academies.name, s.students.name);
   const flags = await db
     .select({ key: s.featureFlags.key })
     .from(s.featureFlags)
@@ -56,9 +65,52 @@ me.get("/", async (c) => {
     user: { id: u.id, email: u.email, name: u.name, image: u.image },
     profile: profile ?? null,
     memberships,
+    students,
     flags: flags.map((f) => f.key),
     unreadNotifications: unread,
     admin: c.get("isAdmin") ? await adminQueue(db) : null,
+  });
+});
+
+/** What a student reads of their own record. How to reach them and what the staff noted about them stay with the staff. */
+const ownColumns = {
+  id: s.students.id,
+  name: s.students.name,
+  belt: s.students.belt,
+  stripes: s.students.stripes,
+  joinedOn: s.students.joinedOn,
+  active: s.students.active,
+  leftOn: s.students.leftOn,
+  frozenFrom: s.students.frozenFrom,
+  frozenUntil: s.students.frozenUntil,
+  checkInCode: s.students.checkInCode,
+  healthConsentOn: s.students.healthConsentOn,
+  createdAt: s.students.createdAt,
+};
+
+/**
+ * One of the person's own records, as its student reads it: the belt and its graduations, the classes they
+ * came to, their events and body measurements, and their fees (the plan, where they stand, each payment
+ * without the owner's note on it). Nobody else's record answers here: an id that is not theirs is not found.
+ */
+me.get("/students/:studentId", async (c) => {
+  viewer(c);
+  const db = c.get("db");
+  const [own] = await db
+    .select({ record: ownColumns, academyId: s.students.academyId, planId: s.students.planId, payerId: s.students.payerId })
+    .from(s.students)
+    .innerJoin(s.academies, eq(s.academies.id, s.students.academyId))
+    .where(and(eq(s.students.id, c.req.param("studentId")), ownRecords(c.get("email")), eq(s.academies.status, "approved")));
+  if (!own) fail(404, "studentNotFound");
+  const { record: st, academyId } = own;
+  const { payments, ...standing } = await standingOf(db, { ...st, academyId, planId: own.planId, payerId: own.payerId });
+  return c.json({
+    ...st,
+    ...(await historyOf(db, academyId, st)),
+    fees: {
+      ...standing,
+      payments: payments.map((p) => ({ id: p.id, amountCents: p.amountCents, method: p.method, paidOn: p.paidOn, coversFrom: p.coversFrom, months: p.months })),
+    },
   });
 });
 

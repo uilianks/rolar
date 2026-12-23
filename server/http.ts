@@ -14,6 +14,8 @@ export type AppEnv = {
     auth: Auth;
     userId: string | null;
     sessionId: string | null;
+    /** The e-mail the person signed in with, in lower case; null without a session. The login proved it is theirs. */
+    email: string | null;
     isAdmin: boolean;
     adminEmails: string[];
     mail: Mailer;

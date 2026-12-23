@@ -4,7 +4,7 @@ import { ChevronRight, MessageCircle } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
 
-import { useEvents, useMedals, useMyAcademies, useRanking, type Academy, type AcademyClass, type AcademyEvent, type BillingStudent } from "@/lib/academy";
+import { useClasses, useEvents, useMedals, useMyAcademies, useRanking, type Academy, type AcademyClass, type AcademyEvent, type BillingStudent } from "@/lib/academy";
 import { dateFmt, duration, listOf, money, monthName } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { BELT_STRIPES, owedCents, readyToGraduate, whatsappLink, type Belt, type BillingStatus, type RankProgress } from "@/shared/domain";
@@ -81,22 +81,81 @@ export function ClassRow({ c, to, note, off, children }: { c: AcademyClass; to?:
   );
 }
 
-export function EventRow({ event: e, base }: { event: AcademyEvent; base: string }) {
+const WEEKDAYS = [1, 2, 3, 4, 5, 6, 7];
+
+/**
+ * The week's classes in short, a line per day. `base`: the academy's pages, for the staff, who change the
+ * classes on the timetable's own page; the students just read them.
+ */
+export function WeekClasses({ academyId, base }: { academyId: string; base?: string }) {
+  const t = useT();
+  const classes = useClasses(academyId);
+  return (
+    <section className="card" aria-labelledby="week-title">
+      <div className="between">
+        <h2 id="week-title">{t.academy.schedule}</h2>
+        {base ? (
+          <Link to={`${base}/horarios`} className="link">
+            {t.academy.seeAll}
+          </Link>
+        ) : null}
+      </div>
+      <Loaded query={classes}>
+        {(list) =>
+          list.length ? (
+            <ul className="rows">
+              {WEEKDAYS.filter((day) => list.some((c) => c.weekday === day)).map((day) => (
+                <li key={day} className="row row-class">
+                  <b>{t.weekdayShort[day]}</b>
+                  <span className="row-body">
+                    {list
+                      .filter((c) => c.weekday === day)
+                      .map((c) => (
+                        <span key={c.id} className="row-title">
+                          {c.startTime} · {c.title}
+                        </span>
+                      ))}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="muted">{base ? t.academy.noSchedule : t.academy.noScheduleYet}</p>
+          )
+        }
+      </Loaded>
+    </section>
+  );
+}
+
+/** One event: a link to its page when `base` is given (the staff's), otherwise just the line, with where it is. */
+export function EventRow({ event: e, base }: { event: AcademyEvent; base?: string }) {
   const t = useT();
   const day = new Date(e.startsAt);
+  const body = (
+    <>
+      <span className="row-date">
+        <b>{day.getDate()}</b>
+        <span>{dateFmt({ month: "short" }).format(day).replace(".", "")}</span>
+      </span>
+      <span className="row-body">
+        <span className="row-title">{e.title}</span>
+        <span className="row-meta">
+          {(base ? [t.eventKind[e.kind], e.kind === "competition" ? t.academyCards.competing(e.going) : t.academyCards.going(e.going)] : [t.eventKind[e.kind], e.location]).filter(Boolean).join(" · ")}
+        </span>
+      </span>
+    </>
+  );
   return (
     <li>
-      <Link to={`${base}/eventos/${e.id}`} className="row">
-        <span className="row-date">
-          <b>{day.getDate()}</b>
-          <span>{dateFmt({ month: "short" }).format(day).replace(".", "")}</span>
-        </span>
-        <span className="row-body">
-          <span className="row-title">{e.title}</span>
-          <span className="row-meta">{[t.eventKind[e.kind], e.kind === "competition" ? t.academyCards.competing(e.going) : t.academyCards.going(e.going)].join(" · ")}</span>
-        </span>
-        <ChevronRight aria-hidden />
-      </Link>
+      {base ? (
+        <Link to={`${base}/eventos/${e.id}`} className="row">
+          {body}
+          <ChevronRight aria-hidden />
+        </Link>
+      ) : (
+        <div className="row">{body}</div>
+      )}
     </li>
   );
 }
@@ -152,16 +211,19 @@ export function FeeReminder({ academy, m, family = [] }: { academy: string; m: B
   );
 }
 
-export function UpcomingEvents({ academyId, base }: { academyId: string; base: string }) {
+/** What is coming up. `base`: the academy's pages, for the staff, who open the calendar and each event. */
+export function UpcomingEvents({ academyId, base }: { academyId: string; base?: string }) {
   const t = useT();
   const events = useEvents(academyId);
   return (
     <section className="card" aria-labelledby="events-title">
       <div className="between">
         <h2 id="events-title">{t.academyCards.upcoming}</h2>
-        <Link to={`${base}/calendario`} className="link">
-          {t.academyCards.calendar}
-        </Link>
+        {base ? (
+          <Link to={`${base}/calendario`} className="link">
+            {t.academyCards.calendar}
+          </Link>
+        ) : null}
       </div>
       <Loaded query={events}>
         {(list) =>

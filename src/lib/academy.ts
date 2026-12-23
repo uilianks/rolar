@@ -86,6 +86,14 @@ export type StudentDetail = Omit<Student, "attendance30d" | "lastSeen" | "rankCl
   attendance: StudentAttendance;
   events: StudentEvent[];
 };
+/** What only the staff read on a record: how to reach the student and what they noted about them. */
+type StaffOnly = "birthDate" | "phone" | "email" | "emergencyName" | "emergencyPhone" | "notes" | "healthNotes";
+/** A record as its page shows it: whole to the staff, without the staff's side to the student it is about. */
+export type StudentRecord = Omit<StudentDetail, StaffOnly> & Partial<Pick<StudentDetail, StaffOnly>>;
+/** Where a student stands with the fees, and each payment. `paidBy`: who pays for them, in a family. */
+export type Fees = Pick<BillingStudent, "plan" | "status" | "paidThrough" | "lateMonths" | "owed"> & { paidBy: string | null; payments: OwnPayment[] };
+/** The student's own record, as they read it once signed in: their fees come along. */
+export type OwnRecord = Omit<StudentDetail, StaffOnly> & { fees: Fees };
 export type RankingRow = Graded & { classes: number };
 export type Inactive = { days: number; students: (Graded & { phone: string | null; lastSeen: string | null })[] };
 
@@ -115,6 +123,8 @@ export type Medals = { year: number; total: Record<"gold" | "silver" | "bronze",
 
 export type Plan = { id: string; name: string; priceCents: number; periodMonths: number };
 export type Payment = { id: string; studentId: string; amountCents: number; method: PaymentMethod; paidOn: string; coversFrom: string; months: number; note: string | null };
+/** A payment as the student who made it reads it: without the owner's note. */
+export type OwnPayment = Omit<Payment, "studentId" | "note">;
 /** `owed`: the months in open ("YYYY-MM", oldest first), this month included even before it is late. `payerId`: who pays for them, in a family. */
 export type BillingStudent = Graded &
   Freeze & { phone: string | null; planId: string | null; payerId: string | null; plan: Plan | null; lastPayment: Payment | null; status: BillingStatus; paidThrough: string | null; lateMonths: number; owed: string[] };
@@ -213,6 +223,9 @@ export function useMyAcademy() {
   return open ?? running.find((m) => m.academy.id === localStorage.getItem("academy")) ?? running[0] ?? null;
 }
 
+/** The person's own records as a student, in every academy that has the e-mail of their login on one. */
+export const useOwnRecords = () => useMe().data?.students ?? [];
+
 function useGet<T>(path: string, enabled = true) {
   return useQuery({ queryKey: [path], queryFn: () => api<T>(path), enabled });
 }
@@ -224,6 +237,7 @@ export const useAcademy = (id: string) => useGet<Academy>(`/academies/${id}`);
 export const useStaff = (id: string) => useGet<StaffMember[]>(`/academies/${id}/staff`);
 export const useStudents = (id: string) => useGet<Student[]>(`/academies/${id}/students`);
 export const useStudent = (id: string, studentId: string | undefined) => useGet<StudentDetail>(`/academies/${id}/students/${studentId}`, !!studentId);
+export const useOwnRecord = (studentId: string | undefined) => useGet<OwnRecord>(`/me/students/${studentId}`, !!studentId);
 export const useGraduation = (id: string) => useGet<{ rules: GraduationRules }>(`/academies/${id}/graduation`);
 export const useRanking = (id: string) => useGet<RankingRow[]>(`/academies/${id}/ranking`);
 export const useInactive = (id: string) => useGet<Inactive>(`/academies/${id}/inactive`);
